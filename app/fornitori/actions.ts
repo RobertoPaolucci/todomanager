@@ -1,5 +1,7 @@
 "use server";
 
+import { requireServerActionUser } from "@/lib/server-action-auth";
+
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { supabaseServer } from "@/lib/supabase-server";
@@ -17,6 +19,7 @@ function revalidateSupplierPages() {
 }
 
 export async function createSupplier(formData: FormData) {
+  await requireServerActionUser();
   const name = String(formData.get("name") || "").trim();
   const contact_person = normalizeText(formData.get("contact_person"));
   const email = normalizeText(formData.get("email"));
@@ -48,6 +51,7 @@ export async function createSupplier(formData: FormData) {
 }
 
 export async function updateSupplier(formData: FormData) {
+  await requireServerActionUser();
   const id = Number(formData.get("id"));
   const name = String(formData.get("name") || "").trim();
   const contact_person = normalizeText(formData.get("contact_person"));
@@ -89,6 +93,7 @@ export async function updateSupplier(formData: FormData) {
 }
 
 export async function deleteSupplier(formData: FormData) {
+  await requireServerActionUser();
   const id = Number(formData.get("id"));
 
   if (!id) {

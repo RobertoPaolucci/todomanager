@@ -1,3 +1,4 @@
+import { loadServerActionAuth } from './server-action-auth-harness.mjs';
 import { readFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import vm from 'node:vm';
@@ -96,6 +97,10 @@ export function pricingHarness({ runEffects = false, fetch: fetchMock, authToken
     } }).outputText;
     const jsx = (type, props) => ({ type, props });
     const requireMock = name => {
+      if (name === '@/lib/server-action-auth') return loadServerActionAuth({
+        cookies: async () => ({ get: key => key === 'tm-auth-token' && authToken ? { value: authToken } : undefined }),
+        getUser: db.auth.getUser,
+      });
       if (name === '@/lib/supabase-server') return { supabaseServer: db };
       if (name === '@supabase/supabase-js') return { createClient: () => db };
       if (name === 'next/cache') return { revalidatePath() {} };

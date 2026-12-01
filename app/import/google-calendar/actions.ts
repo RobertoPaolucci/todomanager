@@ -1,5 +1,7 @@
 "use server";
 
+import { requireServerActionUser } from "@/lib/server-action-auth";
+
 import { inspectBookingLink, resolveGoogleBokunLink } from "@/lib/google-calendar-booking-link.mjs";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
@@ -311,6 +313,7 @@ async function getPrice(experienceId: number | null, channelId: number | null) {
 }
 
 export async function importSelectedGoogleCalendarRows(formData: FormData) {
+  await requireServerActionUser();
   const selectedIds = getSelectedIds(formData);
   const returnDate = getReturnDate(formData);
   const excludeHorseback = getExcludeHorseback(formData);
@@ -548,6 +551,7 @@ export async function importSelectedGoogleCalendarRows(formData: FormData) {
 }
 
 export async function ignoreSelectedGoogleCalendarRows(formData: FormData) {
+  await requireServerActionUser();
   const selectedIds = getSelectedIds(formData);
   const returnDate = getReturnDate(formData);
   const excludeHorseback = getExcludeHorseback(formData);
@@ -575,6 +579,7 @@ export async function ignoreSelectedGoogleCalendarRows(formData: FormData) {
 }
 
 export async function resetSelectedGoogleCalendarRows(formData: FormData) {
+  await requireServerActionUser();
   const selectedIds = getSelectedIds(formData);
   const returnDate = getReturnDate(formData);
   const excludeHorseback = getExcludeHorseback(formData);
@@ -602,6 +607,7 @@ export async function resetSelectedGoogleCalendarRows(formData: FormData) {
 }
 
 export async function restoreBookingFromImport(formData: FormData) {
+  await requireServerActionUser();
   const bookingId = Number(formData.get("id"));
   const returnDate = getReturnDate(formData);
   const excludeHorseback = getExcludeHorseback(formData);
@@ -621,6 +627,7 @@ export async function restoreBookingFromImport(formData: FormData) {
 }
 
 export async function deleteBookingFromImport(formData: FormData) {
+  await requireServerActionUser();
   const bookingId = Number(formData.get("id"));
   const returnDate = getReturnDate(formData);
   const excludeHorseback = getExcludeHorseback(formData);

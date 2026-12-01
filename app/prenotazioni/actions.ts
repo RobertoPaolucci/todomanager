@@ -1,5 +1,7 @@
 "use server";
 
+import { authorizeServerAction, requireServerActionUser } from "@/lib/server-action-auth";
+
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { supabaseServer } from "@/lib/supabase-server";
@@ -267,6 +269,8 @@ async function syncSupplierPaymentsFromBookingChange(params: {
 }
 
 export async function createBooking(formData: FormData) {
+  const authorization = await authorizeServerAction();
+  if ("error" in authorization) return authorization;
   const returnTo = String(formData.get("returnTo") || "/prenotazioni").trim();
   const intent = String(formData.get("intent") || "save").trim();
 
@@ -621,6 +625,8 @@ export async function createBooking(formData: FormData) {
 }
 
 export async function updateBooking(formData: FormData) {
+  const authorization = await authorizeServerAction();
+  if ("error" in authorization) return authorization;
   const returnTo = String(formData.get("returnTo") || "/prenotazioni").trim();
   const id = Number(formData.get("id") || 0);
   const channel_id = Number(formData.get("channel_id") || 0);
@@ -983,6 +989,7 @@ export async function updateBooking(formData: FormData) {
 }
 
 export async function cancelBooking(formData: FormData) {
+  await requireServerActionUser();
   const id = Number(formData.get("id") || 0);
 
   if (!id) {
@@ -1006,6 +1013,7 @@ export async function cancelBooking(formData: FormData) {
 }
 
 export async function restoreBooking(formData: FormData) {
+  await requireServerActionUser();
   const id = Number(formData.get("id") || 0);
 
   if (!id) {
@@ -1029,6 +1037,7 @@ export async function restoreBooking(formData: FormData) {
 }
 
 export async function clearAlert(formData: FormData) {
+  await requireServerActionUser();
   const id = Number(formData.get("id") || 0);
   if (!id) return;
 

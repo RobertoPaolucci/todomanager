@@ -1,5 +1,7 @@
 "use server";
 
+import { authorizeServerAction, requireServerActionUser } from "@/lib/server-action-auth";
+
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { supabaseServer } from "@/lib/supabase-server";
@@ -23,6 +25,7 @@ function getCurrentPaidAmount(booking: any, isInternalBooking: boolean) {
 }
 
 export async function addSupplierPayment(formData: FormData) {
+  await requireServerActionUser();
   const supplier_id = Number(formData.get("supplier_id"));
   const amount = Number(formData.get("amount"));
   const payment_date = String(formData.get("payment_date") || "").trim();
@@ -248,6 +251,8 @@ export async function addSupplierPayment(formData: FormData) {
 }
 
 export async function bulkMarkSupplierPaymentsPaid(formData: FormData) {
+  const authorization = await authorizeServerAction();
+  if ("error" in authorization) return { paid: [] as number[], failures: [{ id: 0, reason: authorization.error }], code: authorization.code };
   const supplierId = Number(formData.get("supplier_id"));
   const paymentDate = String(formData.get("payment_date") || "").trim();
   const paymentMethod = String(formData.get("payment_method") || "").trim();

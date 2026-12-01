@@ -28,8 +28,8 @@ test("Cognanello availability keeps Basic Auth, including direct API calls", () 
   assert.match(proxy, /COGNANELLO_AVAILABILITY_ALIAS/);
   assert.match(proxy, /NextResponse\.rewrite\(target\)/);
   assert.match(api, /hasCognanelloAuthorization\(request\)/);
-  assert.match(api, /export async function GET\(request: Request\) \{\n  if \(!hasCognanelloAuthorization/);
-  assert.match(api, /export async function POST\(request: Request\) \{\n  if \(!hasCognanelloAuthorization/);
+  assert.match(api, /export async function GET\(request: Request\) \{\r?\n  if \(!hasCognanelloAuthorization/);
+  assert.match(api, /export async function POST\(request: Request\) \{\r?\n  if \(!hasCognanelloAuthorization/);
   assert.equal(portal.split("/cognanello/api/availability").length - 1, 2);
 });
 

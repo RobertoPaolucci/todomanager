@@ -1,3 +1,4 @@
+import { loadServerActionAuth } from './helpers/server-action-auth-harness.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -74,6 +75,7 @@ function harness(seed = []) {
       fileName: path,
     });
     const requireMock = name => {
+      if (name === '@/lib/server-action-auth') return loadServerActionAuth();
       if (name === '@/lib/supabase-server') return { supabaseServer: db };
       if (name === 'next/cache') return { revalidatePath() {} };
       if (name === 'next/server') return { NextResponse: { json: Response.json } };

@@ -1,3 +1,4 @@
+import { loadServerActionAuth } from './helpers/server-action-auth-harness.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -5,6 +6,12 @@ import vm from 'node:vm';
 import ts from 'typescript';
 
 function load(file, mocks, globals = {}) {
+  if (file.endsWith("-alert-actions.ts")) {
+    mocks['@/lib/server-action-auth'] = loadServerActionAuth({
+      cookies: mocks['next/headers'].cookies,
+      getUser: mocks['@/lib/supabase-server'].supabaseServer.auth.getUser,
+    });
+  }
   const mod = { exports: {} };
   const code = ts.transpileModule(readFileSync(file, 'utf8'), { compilerOptions: {
     module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022,

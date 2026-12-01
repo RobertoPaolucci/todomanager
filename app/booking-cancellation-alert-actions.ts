@@ -1,6 +1,6 @@
 "use server";
 
-import { cookies } from "next/headers";
+import { authorizeServerAction } from "@/lib/server-action-auth";
 import { revalidatePath } from "next/cache";
 import { supabaseServer } from "@/lib/supabase-server";
 
@@ -11,26 +11,9 @@ export async function acknowledgeBookingCancellationAlert(alertId: number, event
   }
 
   try {
-    const token = (await cookies()).get("tm-auth-token")?.value;
-    if (!token) return { code: "AUTH_REQUIRED", error: "Accedi al gestionale per confermare la lettura. L'avviso resta visibile." };
-    const { data, error: authError } = await supabaseServer.auth.getUser(token);
-    const user = data?.user;
-    // Same shared operational access as Google Calendar; never trust a browser actor ID.
-    if (authError) {
-      if (authError.status === 401 || ["bad_jwt", "session_not_found", "session_expired", "user_not_found"].includes(authError.code ?? "")) {
-        return { code: "AUTH_REQUIRED", error: "Sessione non valida o scaduta. Accedi nuovamente per confermare la lettura. L'avviso resta visibile." };
-      }
-      if (authError.status === 403) {
-        return { code: "FORBIDDEN", error: "Account non autorizzato a confermare la lettura." };
-      }
-      return { code: "AUTH_UNAVAILABLE", error: "Verifica della sessione temporaneamente non disponibile. L'avviso resta visibile. Riprova tra poco." };
-    }
-    if (!user) {
-      return { code: "AUTH_REQUIRED", error: "Sessione non valida o scaduta. Accedi nuovamente per confermare la lettura. L'avviso resta visibile." };
-    }
-    if (user.role !== "authenticated" || user.is_anonymous) {
-      return { code: "FORBIDDEN", error: "Account non autorizzato a confermare la lettura." };
-    }
+    const authorization = await authorizeServerAction();
+    if ("error" in authorization) return { ...authorization, error: `${authorization.error} L'avviso resta visibile.` };
+    const { user } = authorization;
 
     const { data: saved, error } = await supabaseServer.rpc("acknowledge_booking_cancellation_alert", {
       alert_id: alertId, expected_version: eventVersion, actor_id: user.id,

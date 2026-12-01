@@ -1,5 +1,7 @@
 "use server";
 
+import { requireServerActionUser } from "@/lib/server-action-auth";
+
 import { resolveParticipantPrice } from "@/lib/booking-pricing";
 import { revalidatePath } from "next/cache";
 import { supabaseServer } from "@/lib/supabase-server";
@@ -53,6 +55,7 @@ function parseParticipants(str: string) {
 }
 
 export async function getCloudData() {
+  await requireServerActionUser();
   const [mappingsRes, logsRes, expRes] = await Promise.all([
     supabaseServer.from("import_mappings").select("*"),
     supabaseServer
@@ -78,6 +81,7 @@ export async function getCloudData() {
 }
 
 export async function saveMappingToCloud(title: string, experienceId: number | null) {
+  await requireServerActionUser();
   if (experienceId) {
     await supabaseServer
       .from("import_mappings")
@@ -91,6 +95,7 @@ export async function saveMappingToCloud(title: string, experienceId: number | n
 }
 
 export async function clearLogsFromCloud() {
+  await requireServerActionUser();
   await supabaseServer.from("import_logs").delete().neq("id", 0);
 }
 
@@ -98,6 +103,7 @@ export async function importBokunBookings(
   rows: any[],
   mappings: Record<string, number>
 ) {
+  await requireServerActionUser();
   const { data: channels } = await supabaseServer.from("channels").select("id, name");
   const { data: experiences } = await supabaseServer
     .from("experiences")

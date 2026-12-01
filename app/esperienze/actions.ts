@@ -1,5 +1,7 @@
 "use server";
 
+import { requireServerActionUser } from "@/lib/server-action-auth";
+
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { supabaseServer } from "@/lib/supabase-server";
@@ -72,6 +74,7 @@ async function ensureSupplierAllowedForBusinessUnit(params: {
 }
 
 export async function createExperience(formData: FormData) {
+  await requireServerActionUser();
   const name = String(formData.get("name") || "").trim();
   const business_unit_id = parseRequiredInt(formData.get("business_unit_id"));
   const bokun_id = String(formData.get("bokun_id") || "").trim() || null;
@@ -116,6 +119,7 @@ export async function createExperience(formData: FormData) {
 }
 
 export async function updateExperience(formData: FormData) {
+  await requireServerActionUser();
   const id = Number(formData.get("id"));
   const name = String(formData.get("name") || "").trim();
   const business_unit_id = parseRequiredInt(formData.get("business_unit_id"));
@@ -168,6 +172,7 @@ export async function updateExperience(formData: FormData) {
 }
 
 export async function deleteExperience(formData: FormData) {
+  await requireServerActionUser();
   const id = Number(formData.get("id"));
 
   if (!id) {

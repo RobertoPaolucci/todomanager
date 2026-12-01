@@ -1,5 +1,7 @@
 "use server";
 
+import { requireServerActionUser } from "@/lib/server-action-auth";
+
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { supabaseServer } from "@/lib/supabase-server";
@@ -30,6 +32,7 @@ function normalizeText(value: FormDataEntryValue | null) {
 }
 
 export async function saveExperienceChannelPrices(formData: FormData) {
+  await requireServerActionUser();
   const experienceId = Number(formData.get("experience_id") || 0);
 
   if (!experienceId || Number.isNaN(experienceId)) {

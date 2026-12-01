@@ -1,3 +1,4 @@
+import { loadServerActionAuth } from './helpers/server-action-auth-harness.mjs';
 import * as bookingLink from "../lib/google-calendar-booking-link.mjs";
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -56,6 +57,7 @@ function harness(existing = null, { standardPrices = false, bookings = [], chann
         if (name === 'next/cache') return { revalidatePath() {} };
         if (name === 'next/navigation') return { redirect() { throw new Error('redirect'); } };
         if (name === '@supabase/supabase-js') return { createClient: () => db };
+        if (name === '@/lib/server-action-auth') return loadServerActionAuth();
         if (name === '@/lib/supabase-server') return { supabaseServer: db };
         if (name === '@/lib/google-calendar-tuscan-escape') return load('lib/google-calendar-tuscan-escape.ts');
         if (name === '@/lib/google-calendar-observation.mjs') return observation;

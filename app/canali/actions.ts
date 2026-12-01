@@ -1,5 +1,7 @@
 "use server";
 
+import { requireServerActionUser } from "@/lib/server-action-auth";
+
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { supabaseServer } from "@/lib/supabase-server";
@@ -25,6 +27,7 @@ function normalizeCheckbox(value: FormDataEntryValue | null) {
 }
 
 export async function createChannel(formData: FormData) {
+  await requireServerActionUser();
   const name = String(formData.get("name") || "").trim();
   const company_name = normalizeText(formData.get("company_name"));
   const type = normalizeChannelType(formData.get("type"));
@@ -62,6 +65,7 @@ export async function createChannel(formData: FormData) {
 }
 
 export async function updateChannel(formData: FormData) {
+  await requireServerActionUser();
   const id = Number(formData.get("id") || 0);
   const name = String(formData.get("name") || "").trim();
   const company_name = normalizeText(formData.get("company_name"));
@@ -103,6 +107,7 @@ export async function updateChannel(formData: FormData) {
 }
 
 export async function deleteChannel(formData: FormData) {
+  await requireServerActionUser();
   const id = Number(formData.get("id") || 0);
 
   if (!id) {

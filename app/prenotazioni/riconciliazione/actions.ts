@@ -1,5 +1,7 @@
 "use server";
 
+import { requireServerActionUser } from "@/lib/server-action-auth";
+
 import { revalidatePath } from "next/cache";
 import { supabaseServer } from "@/lib/supabase-server";
 
@@ -116,6 +118,7 @@ function sortReconciledBookings(items: ReconciledBookingItem[]) {
 export async function getReconciledPaymentsHistory(
   limit = 300
 ): Promise<ReconciledBookingItem[]> {
+  await requireServerActionUser();
   const safeLimit = Math.min(Math.max(Number(limit) || 300, 1), 500);
 
   const { data, error } = await supabaseServer
@@ -144,6 +147,7 @@ export async function getReconciledPaymentsHistory(
 export async function getPaymentReconciliationImportHistory(
   limit = 50
 ): Promise<ReconciliationImportItem[]> {
+  await requireServerActionUser();
   const safeLimit = Math.min(Math.max(Number(limit) || 50, 1), 200);
 
   const { data, error } = await supabaseServer
@@ -185,6 +189,7 @@ export async function reconcilePayments(
     reference_end_date?: string | null;
   }
 ): Promise<ReconcilePaymentsResult> {
+  await requireServerActionUser();
   const dedupeMap = new Map<string, ExtractedReferenceItem>();
 
   for (const item of items || []) {
