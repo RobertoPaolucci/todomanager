@@ -3,6 +3,7 @@ export const dynamic = "force-dynamic";
 import Link from "next/link";
 import AppShell from "@/components/AppShell";
 import BookingForm from "@/components/BookingForm";
+import { safeBookingReturnTo } from "@/lib/booking-save-result";
 import { getChannels, getExperiences } from "@/lib/queries";
 import { supabaseServer } from "@/lib/supabase-server";
 import { getCognanelloExperienceLine } from "@/lib/supplier-whatsapp";
@@ -45,7 +46,7 @@ export default async function ModificaPrenotazionePage({
   const query = await searchParams;
 
   const bookingId = Number(id || 0);
-  const returnTo = String(query.returnTo || "/prenotazioni").trim();
+  const returnTo = safeBookingReturnTo(query.returnTo);
   const justCreated = query.justCreated === "true";
   const today = new Date().toISOString().split("T")[0];
   const isReturningToGoogleCalendarImport = isGoogleCalendarImportReturn(returnTo);

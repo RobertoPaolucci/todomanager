@@ -4,6 +4,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import vm from 'node:vm';
 import ts from 'typescript';
+import { webcrypto } from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
 import { loadServerActionAuth } from './helpers/server-action-auth-harness.mjs';
 import { pricingHarness } from './helpers/booking-pricing-harness.mjs';
@@ -76,9 +77,10 @@ function actionHarness(options = {}) {
     }).outputText);
     const mod = { exports: {} };
     vm.runInNewContext(compiled.get(path), {
-      module: mod, exports: mod.exports, Error, Date, URLSearchParams,
-      console: { error() { events.push('log'); } },
+      module: mod, exports: mod.exports, Error, Date, URLSearchParams, URL, crypto: webcrypto,
+      console: { info() {}, error() { events.push('log'); } },
       require(name) {
+        if (name === 'server-only') return {};
         if (name === '@/lib/server-action-auth') return auth;
         if (name === '@/lib/supabase-server') return { supabaseServer: db };
         if (name === 'next/cache') return { revalidatePath() { events.push('revalidate'); } };
@@ -143,6 +145,7 @@ for (const [file, names] of Object.entries(inventory)) {
 }
 
 test('security inventory covers every exported Server Action and rejects unreviewed inline actions', () => {
+  assert.equal(Object.values(inventory).flat().length, 33);
   const found = {};
   function walk(dir) {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -159,6 +162,47 @@ test('security inventory covers every exported Server Action and rejects unrevie
   }
   walk('app');
   assert.deepEqual(found, inventory);
+});
+
+test('booking fetch-action proxy handoff preserves auth errors; all 33 Actions still deny forged requests', async () => {
+  const mod = { exports: {} };
+  const source = ts.transpileModule(readFileSync('proxy.ts', 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  vm.runInNewContext(source, { module: mod, exports: mod.exports, URL, atob,
+    process: { env: {} }, require(name) {
+      if (name === '@supabase/supabase-js') return { createClient() { throw Error('Unexpected Auth I/O'); } };
+      if (name === 'next/server') return { NextResponse: {
+        next: () => ({ kind: 'next' }),
+        json: () => ({ kind: 'denied' }),
+        redirect: () => ({ kind: 'redirect', headers: new Headers() }),
+      } };
+      throw Error(`Unexpected dependency: ${name}`);
+    },
+  });
+  for (const path of ['/prenotazioni/nuova', '/prenotazioni/2010/modifica']) {
+    const url = new URL(path, 'https://todo.example.test');
+    const req = { method: 'POST', url: url.href, nextUrl: url,
+      cookies: { get: () => undefined }, headers: new Headers({ 'next-action': 'forged' }) };
+    assert.equal((await mod.exports.proxy(req)).kind, 'next');
+    assert.equal((await mod.exports.proxy({ ...req, method: 'GET' })).kind, 'redirect');
+    assert.equal((await mod.exports.proxy({ ...req, headers: new Headers() })).kind, 'redirect');
+    for (const [file, names] of Object.entries(inventory)) {
+      for (const name of names) {
+        const h = actionHarness({ token: null });
+        let result;
+        try { result = await h.load(file)[name](...argsFor(name)); }
+        catch (error) { result = error; }
+        assert.equal(result?.code, 'AUTH_REQUIRED', name);
+        assert.ok(h.events.every(event => event.startsWith('auth:')));
+      }
+    }
+  }
+  for (const path of ['/prenotazioni', '/canali', '/prenotazioni/2010/modifica/extra', '/prenotazioni/0/modifica']) {
+    const url = new URL(path, 'https://todo.example.test');
+    assert.equal((await mod.exports.proxy({ method: 'POST', url: url.href, nextUrl: url,
+      cookies: { get: () => undefined }, headers: new Headers({ 'next-action': 'forged' }) })).kind, 'redirect');
+  }
 });
 
 test('authorization is checked again after a valid call; neither user nor failure is cached', async () => {

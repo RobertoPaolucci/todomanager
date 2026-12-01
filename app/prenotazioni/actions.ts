@@ -1,8 +1,9 @@
 "use server";
 
-import { authorizeServerAction, requireServerActionUser } from "@/lib/server-action-auth";
+import { requireServerActionUser } from "@/lib/server-action-auth";
+import { runBookingSave } from "@/lib/booking-save-operation";
+import { safeBookingReturnTo } from "@/lib/booking-save-result";
 
-import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { supabaseServer } from "@/lib/supabase-server";
 import { resolveParticipantPrice, applyBookingAgreement, parseAgreedUnitPrice, assertPersonAgreement, assertFmdqAgreementRates, isDirectFmdqAgreementContext } from "@/lib/booking-pricing";
@@ -44,13 +45,8 @@ function getTodayDate() {
   return new Date().toISOString().split("T")[0];
 }
 
-function isDuplicateBookingReferenceError(error: any) {
-  const message = String(error?.message ?? "").toLowerCase();
-  return (
-    error?.code === "23505" ||
-    message.includes("unique_booking_ref") ||
-    message.includes("duplicate")
-  );
+function isDuplicateBookingReferenceError(error: { code?: string } | null) {
+  return error?.code === "23505";
 }
 
 function toNumberOrNull(value: number | string | null | undefined) {
@@ -191,7 +187,7 @@ async function insertSupplierPaymentMovement(params: {
   payment_date: string;
   payment_method: string;
   note: string;
-}) {
+}, onError: () => void) {
   const roundedAmount = round2(params.amount);
 
   if (!params.supplier_id || Math.abs(roundedAmount) < 0.01) {
@@ -207,7 +203,7 @@ async function insertSupplierPaymentMovement(params: {
   });
 
   if (error) {
-    console.error("Errore sync supplier_payments:", error.message, params);
+    onError();
   }
 }
 
@@ -221,7 +217,7 @@ async function syncSupplierPaymentsFromBookingChange(params: {
   newPaidAmount: number;
   paymentDate: string;
   paymentMethod: string;
-}) {
+}, onError: () => void) {
   const refPart = params.bookingReference ? ` - ${params.bookingReference}` : "";
   const namePart = params.customerName ? ` - ${params.customerName}` : "";
   const label = `prenotazione #${params.bookingId}${refPart}${namePart}`;
@@ -242,7 +238,7 @@ async function syncSupplierPaymentsFromBookingChange(params: {
       payment_date: params.paymentDate,
       payment_method: params.paymentMethod,
       note,
-    });
+    }, onError);
 
     return;
   }
@@ -254,7 +250,7 @@ async function syncSupplierPaymentsFromBookingChange(params: {
       payment_date: params.paymentDate,
       payment_method: params.paymentMethod,
       note: `Storno per cambio fornitore da Modifica Prenotazione - ${label}`,
-    });
+    }, onError);
   }
 
   if (params.newSupplierId && params.newPaidAmount > 0) {
@@ -264,14 +260,13 @@ async function syncSupplierPaymentsFromBookingChange(params: {
       payment_date: params.paymentDate,
       payment_method: params.paymentMethod,
       note: `Registrazione pagamento per cambio fornitore da Modifica Prenotazione - ${label}`,
-    });
+    }, onError);
   }
 }
 
 export async function createBooking(formData: FormData) {
-  const authorization = await authorizeServerAction();
-  if ("error" in authorization) return authorization;
-  const returnTo = String(formData.get("returnTo") || "/prenotazioni").trim();
+  return runBookingSave(formData, "create", async (save) => {
+  const returnTo = safeBookingReturnTo(formData.get("returnTo"));
   const intent = String(formData.get("intent") || "save").trim();
 
   const channel_id = Number(formData.get("channel_id") || 0);
@@ -328,6 +323,7 @@ export async function createBooking(formData: FormData) {
     .eq("id", experience_id)
     .single();
 
+  if (experienceError && experienceError.code !== "PGRST116") return save.readFailure();
   if (experienceError || !experience) {
     return { error: "Esperienza non trovata." };
   }
@@ -345,6 +341,7 @@ export async function createBooking(formData: FormData) {
     .eq("id", channel_id)
     .single();
 
+  if (channelError && channelError.code !== "PGRST116") return save.readFailure();
   if (channelError || !channel) {
     return { error: "Canale non trovato." };
   }
@@ -381,7 +378,7 @@ export async function createBooking(formData: FormData) {
   let public_child_unit_price = 0;
   let supplier_child_unit_cost = supplier_unit_cost;
 
-  if (priceError && priceError.code !== "PGRST116") return { error: `Errore lettura listino: ${priceError.message}` };
+  if (priceError && priceError.code !== "PGRST116") return save.readFailure();
   let priceRowData = storedPriceRowData;
   try {
     if (priceRowData) priceRowData = resolveParticipantPrice(priceRowData, adults, children, isGroupPricing);
@@ -467,8 +464,8 @@ export async function createBooking(formData: FormData) {
   let margin_total = round2(total_to_you - total_supplier_cost);
 
   if (agreed_unit_price !== null) {
+    const keys = await getFmdqInternalSupplierKeys();
     try {
-      const keys = await getFmdqInternalSupplierKeys();
       const directFmdq = isDirectFmdqAgreementContext(
         keys.has(`${business_unit_id}:${experience.supplier_id}`), channel.fattura_mensile_fmdq);
       if (directFmdq) assertFmdqAgreementRates({
@@ -490,7 +487,7 @@ export async function createBooking(formData: FormData) {
 
   let insertedBooking: { id: number; booking_reference?: string | null } | null =
     null;
-  let insertError: any = null;
+  let insertError: { code?: string } | null = null;
   let savedBookingReference: string | null = null;
 
   const maxAttempts = shouldAutoGenerateBookingReference ? 5 : 1;
@@ -501,6 +498,7 @@ export async function createBooking(formData: FormData) {
       rawReference: raw_booking_reference,
     });
 
+    save.mark("database_write");
     const { data, error } = await supabaseServer
       .from("bookings")
       .insert({
@@ -557,6 +555,7 @@ export async function createBooking(formData: FormData) {
       shouldAutoGenerateBookingReference &&
       isDuplicateBookingReferenceError(error)
     ) {
+      save.referenceConflict();
       insertError = error;
       continue;
     }
@@ -565,20 +564,16 @@ export async function createBooking(formData: FormData) {
     break;
   }
 
-  if (insertError || !insertedBooking) {
+  if (insertError || !insertedBooking?.id) {
     if (isDuplicateBookingReferenceError(insertError)) {
-      return {
-        error:
-          "⚠️ Attenzione: Questo Numero di Riferimento esiste già. Usa un codice diverso.",
-      };
+      return save.conflict("⚠️ Attenzione: Questo Numero di Riferimento esiste già. Usa un codice diverso.");
     }
 
-    return {
-      error: `Errore durante il salvataggio: ${
-        insertError?.message || "errore sconosciuto"
-      }`,
-    };
+    return save.writeFailure(insertError);
   }
+
+  save.confirmed(insertedBooking.id);
+  save.mark("post_write");
 
   const initialPaidAmount = getEffectiveSupplierPaid({
     is_cancelled: false,
@@ -596,9 +591,10 @@ export async function createBooking(formData: FormData) {
       note: `Registrazione pagamento da Nuova Prenotazione - prenotazione #${insertedBooking.id}${
         savedBookingReference ? ` - ${savedBookingReference}` : ""
       }${customer_name ? ` - ${customer_name}` : ""}`,
-    });
+    }, save.postWriteFailure);
   }
 
+  save.mark("revalidation");
   revalidatePath("/prenotazioni");
   revalidatePath("/prenotazioni/nuova");
   revalidatePath("/pagamenti");
@@ -610,24 +606,22 @@ export async function createBooking(formData: FormData) {
   const newBookingId = insertedBooking.id;
 
   if (!newBookingId) {
-    redirect(returnTo);
+    return { redirectTo: returnTo };
   }
 
   if (intent === "save_and_new") {
-    redirect("/prenotazioni/nuova");
+    return { redirectTo: `/prenotazioni/nuova?saved=1&bookingId=${newBookingId}` };
   }
 
-  redirect(
-    `/prenotazioni/${newBookingId}/modifica?returnTo=${encodeURIComponent(
+  return { redirectTo: `/prenotazioni/${newBookingId}/modifica?returnTo=${encodeURIComponent(
       returnTo
-    )}&justCreated=true`
-  );
+    )}&justCreated=true` };
+  });
 }
 
 export async function updateBooking(formData: FormData) {
-  const authorization = await authorizeServerAction();
-  if ("error" in authorization) return authorization;
-  const returnTo = String(formData.get("returnTo") || "/prenotazioni").trim();
+  return runBookingSave(formData, "update", async (save) => {
+  const returnTo = safeBookingReturnTo(formData.get("returnTo"));
   const id = Number(formData.get("id") || 0);
   const channel_id = Number(formData.get("channel_id") || 0);
   const experience_id = Number(formData.get("experience_id") || 0);
@@ -667,6 +661,9 @@ export async function updateBooking(formData: FormData) {
   const notes = normalizeText(formData.get("notes"));
 
   if (!id) return { error: "ID prenotazione non valido." };
+  if (!channel_id || !experience_id || !booking_date || !booking_created_at) {
+    return { error: "Compila tutti i campi obbligatori." };
+  }
 
   const { data: currentBooking, error: currentBookingError } =
     await supabaseServer
@@ -677,6 +674,7 @@ export async function updateBooking(formData: FormData) {
       .eq("id", id)
       .single();
 
+  if (currentBookingError && currentBookingError.code !== "PGRST116") return save.readFailure();
   if (currentBookingError || !currentBooking) {
     return { error: "Prenotazione non trovata." };
   }
@@ -695,6 +693,7 @@ export async function updateBooking(formData: FormData) {
     .eq("id", experience_id)
     .single();
 
+  if (experienceError && experienceError.code !== "PGRST116") return save.readFailure();
   if (experienceError || !experience) {
     return { error: "Esperienza non trovata." };
   }
@@ -712,6 +711,7 @@ export async function updateBooking(formData: FormData) {
     .eq("id", channel_id)
     .single();
 
+  if (channelError && channelError.code !== "PGRST116") return save.readFailure();
   if (channelError || !channel) {
     return { error: "Canale non trovato." };
   }
@@ -758,7 +758,7 @@ export async function updateBooking(formData: FormData) {
     let public_child_unit_price = 0;
     let supplier_child_unit_cost = supplier_unit_cost;
 
-    if (priceError && priceError.code !== "PGRST116") return { error: `Errore lettura listino: ${priceError.message}` };
+    if (priceError && priceError.code !== "PGRST116") return save.readFailure();
     let priceRow = storedPriceRow;
     try {
       if (priceRow) priceRow = resolveParticipantPrice(priceRow, adults, children, isGroupPricing);
@@ -844,8 +844,8 @@ export async function updateBooking(formData: FormData) {
     let margin_total = round2(total_to_you - total_supplier_cost);
 
     if (agreed_unit_price !== null) {
+      const keys = await getFmdqInternalSupplierKeys();
       try {
-        const keys = await getFmdqInternalSupplierKeys();
         const directFmdq = isDirectFmdqAgreementContext(
           keys.has(`${business_unit_id}:${experience.supplier_id}`), channel.fattura_mensile_fmdq);
         if (directFmdq) assertFmdqAgreementRates({
@@ -877,7 +877,7 @@ export async function updateBooking(formData: FormData) {
           ? currentBooking.total_to_you_source : priceRow?.pricing_mode === "tiered" ? "configured_price" : null };
 
   })();
-  if ("error" in calculated) return calculated;
+  if ("error" in calculated && calculated.error !== undefined) return calculated;
   const { your_unit_price, public_unit_price, total_to_you, total_customer, total_supplier_cost, margin_total } = calculated;
   supplier_unit_cost = calculated.supplier_unit_cost;
 
@@ -943,18 +943,26 @@ export async function updateBooking(formData: FormData) {
   updateQuery = currentBooking.agreed_unit_price == null
     ? updateQuery.is("agreed_unit_price", null)
     : updateQuery.eq("agreed_unit_price", currentBooking.agreed_unit_price);
-  const { data: updated, error } = await updateQuery.select("id").maybeSingle();
-  if (!error && !updated) {
-    return { error: "Il prezzo concordato è cambiato durante il salvataggio. Ricarica la prenotazione prima di riprovare." };
+  save.mark("database_write");
+  const { data: updated, error } = await updateQuery.select("id");
+  // An explicit empty result proves no row matched. A missing/malformed response
+  // must not be confused with that conflict after a potentially committed write.
+  if (!error && Array.isArray(updated) && updated.length === 0) {
+    return save.conflict("Il prezzo concordato è cambiato durante il salvataggio. Ricarica la prenotazione prima di riprovare.");
   }
 
   if (error) {
     if (isDuplicateBookingReferenceError(error)) {
-      return { error: "⚠️ Attenzione: Questo Numero di Riferimento è già usato da un'altra prenotazione." };
+      return save.conflict("⚠️ Attenzione: Questo Numero di Riferimento è già usato da un'altra prenotazione.");
     }
-    return { error: `Errore durante la modifica: ${error.message}` };
+    return save.writeFailure(error);
+  }
+  if (!Array.isArray(updated) || updated.length !== 1 || updated[0]?.id !== id) {
+    return save.writeFailure(null);
   }
 
+  save.confirmed(id);
+  save.mark("post_write");
   if (paymentEditRequested) await syncSupplierPaymentsFromBookingChange({
     bookingId: id,
     bookingReference:
@@ -966,8 +974,9 @@ export async function updateBooking(formData: FormData) {
     newPaidAmount,
     paymentDate: getTodayDate(),
     paymentMethod: supplier_payment_method,
-  });
+  }, save.postWriteFailure);
 
+  save.mark("revalidation");
   revalidatePath("/prenotazioni");
   revalidatePath(`/prenotazioni/${id}/modifica`);
   revalidatePath("/pagamenti");
@@ -985,7 +994,8 @@ export async function updateBooking(formData: FormData) {
   revalidatePath("/fatturazione-fmdq");
   if (newSupplierId) revalidatePath(`/fornitori/${newSupplierId}/report`);
   if (oldSupplierId && oldSupplierId !== newSupplierId) revalidatePath(`/fornitori/${oldSupplierId}/report`);
-  redirect(returnTo);
+  return { redirectTo: returnTo };
+  });
 }
 
 export async function cancelBooking(formData: FormData) {

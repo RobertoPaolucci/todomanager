@@ -121,6 +121,14 @@ export async function proxy(req: NextRequest) {
     return NextResponse.next();
   }
 
+  // Booking fetch actions return recoverable auth errors without navigating away
+  // from unsaved form data. Every exported Server Action independently verifies
+  // its caller (Phase 1); a next-action header is never authorization.
+  // Keep page GETs, other POSTs and Cognanello on their existing protection path.
+  const isBookingSaveRequest = req.method === "POST" && Boolean(req.headers.get("next-action")) &&
+    (pathname === "/prenotazioni/nuova" || /^\/prenotazioni\/[1-9]\d*\/modifica$/.test(pathname));
+  if (isBookingSaveRequest) return NextResponse.next();
+
   const isLoginPage = pathname === "/login";
   const isProtectedApi = pathname === NEXT_DIRECT_REFERENCE_API;
   const authenticated = await hasVerifiedSupabaseSession(req);

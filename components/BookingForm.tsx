@@ -1,6 +1,8 @@
 "use client";
 
-import { useMemo, useState, useEffect } from "react";
+import { useMemo, useState, useEffect, useRef, startTransition, type FormEvent } from "react";
+import { isRedirectError } from "next/dist/client/components/redirect-error";
+import { bookingSaveCorrelationId, safeBookingReturnTo, uncertainSaveMessage, type BookingSaveFailure } from "@/lib/booking-save-result";
 import { createBooking, updateBooking } from "@/app/prenotazioni/actions";
 import { resolveParticipantPrice, type TierPricingRule, applyBookingAgreement, parseAgreedUnitPrice, assertFmdqAgreementRates, isDirectFmdqAgreementContext, roundBookingMoney } from "@/lib/booking-pricing";
 
@@ -146,9 +148,15 @@ export default function BookingForm({
   }
 
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [saveFailure, setSaveFailure] = useState<BookingSaveFailure | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
+  const [requiresVerification, setRequiresVerification] = useState(false);
+  const submitting = useRef(false);
+  const verificationRequired = useRef(false);
+  const safeReturnTo = safeBookingReturnTo(returnTo);
 
   const isReturningToGoogleCalendarImport =
-    isGoogleCalendarImportReturn(returnTo);
+    isGoogleCalendarImportReturn(safeReturnTo);
 
   const selectedChannel = useMemo(
     () => channels.find((channel) => String(channel.id) === channelId) ?? null,
@@ -340,8 +348,15 @@ export default function BookingForm({
   const totalCustomer = preserveEconomics || (preserveSourceTotal && initialData.price_tier_snapshot) ? Number(initialData.total_customer) : roundBookingMoney(isGroupPricing
     ? publicUnitPrice * groupPricingUnits : adults * publicUnitPrice + children * publicChildPrice);
 
-  async function handleFormAction(formData: FormData) {
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    // No action prop: React must not reset uncontrolled fields after an error.
+    event.preventDefault();
+    if (viewOnly || submitting.current || verificationRequired.current) return;
+    const formData = new FormData(event.currentTarget);
+    const submitter = (event.nativeEvent as SubmitEvent).submitter;
+    formData.set("intent", submitter instanceof HTMLButtonElement ? submitter.value : "save");
     setErrorMessage(null);
+    setSaveFailure(null);
     if (agreementError || tierError) {
       setErrorMessage(agreementError || tierError);
       return;
@@ -357,17 +372,46 @@ export default function BookingForm({
       return;
     }
 
-    const action = isEditing && !viewOnly ? updateBooking : createBooking;
-    const result = await action(formData);
-
-    if (result?.error) {
-      setErrorMessage(result.error);
-      window.scrollTo({ top: 0, behavior: "smooth" });
-    }
+    // The ref closes the gap before React renders the disabled buttons.
+    submitting.current = true;
+    setIsSaving(true);
+    startTransition(async () => {
+      let navigating = false;
+      let correlationId = "";
+      const showFailure = (failure: BookingSaveFailure) => {
+        verificationRequired.current = failure.outcome !== "not_saved";
+        setRequiresVerification(verificationRequired.current);
+        setSaveFailure(failure);
+        setErrorMessage(failure.error);
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      };
+      try {
+        correlationId = bookingSaveCorrelationId(null);
+        formData.set("save_correlation_id", correlationId);
+        const action = isEditing ? updateBooking : createBooking;
+        const result = await action(formData);
+        // A missing/unusable response does not prove that the write failed.
+        showFailure(result?.error ? result : {
+          code: "SAVE_UNCERTAIN", outcome: "uncertain", error: uncertainSaveMessage, correlationId,
+        });
+      } catch (error) {
+        if (isRedirectError(error)) {
+          navigating = true;
+          throw error; // Let the Next.js redirect boundary handle navigation.
+        }
+        showFailure({ code: "SAVE_UNCERTAIN", outcome: "uncertain", error: uncertainSaveMessage, correlationId });
+      } finally {
+        if (!navigating) {
+          submitting.current = false;
+          setIsSaving(false);
+        }
+      }
+    });
   }
 
   function handleCancel() {
-    const target = isEditing ? returnTo || "/prenotazioni" : "/prenotazioni";
+    if (submitting.current) return;
+    const target = isEditing ? safeReturnTo : "/prenotazioni";
     window.location.href = target;
   }
 
@@ -400,15 +444,30 @@ export default function BookingForm({
     : "Annulla";
 
   return (
-    <form action={handleFormAction} className="grid gap-4 md:grid-cols-2">
+    <form method="post" onSubmit={handleSubmit} aria-busy={isSaving} className="grid gap-4 md:grid-cols-2">
+      <fieldset disabled={isSaving} className="contents">
       {isEditing && <input type="hidden" name="id" value={initialData.id} />}
-      <input type="hidden" name="returnTo" value={returnTo} />
+      <input type="hidden" name="returnTo" value={safeReturnTo} />
 
       {tierError && <p role="alert" className="rounded-xl bg-red-50 p-4 text-red-700 md:col-span-2">{tierError}</p>}
       {preserveEconomics && <p className="text-sm text-zinc-600 md:col-span-2">Importi salvati conservati. Il cambio di paganti, esperienza, canale o prezzo concordato richiede un nuovo calcolo.</p>}
       {errorMessage && (
-        <div className="rounded-xl border border-red-200 bg-red-50 p-4 shadow-sm md:col-span-2">
+        <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 shadow-sm md:col-span-2">
           <p className="text-sm font-bold text-red-700">{errorMessage}</p>
+          {saveFailure?.correlationId && <p className="mt-2 break-all text-xs text-zinc-700">Codice operazione: {saveFailure.correlationId}</p>}
+          {saveFailure?.code === "AUTH_REQUIRED" && <p className="mt-2 text-sm text-zinc-700">
+            I dati restano in questo modulo. <a href="/login" target="_blank" rel="noopener noreferrer" className="underline">Accedi in una nuova scheda</a>, poi torna qui e riprova senza ricaricare la pagina.
+          </p>}
+          {saveFailure && saveFailure.outcome !== "not_saved" && <div className="mt-3 space-y-3 text-sm text-zinc-700">
+            <a href={saveFailure.bookingId ? `/prenotazioni/${saveFailure.bookingId}/modifica` : "/prenotazioni"} target="_blank" rel="noopener noreferrer" className="underline">Verifica la prenotazione in una nuova scheda</a>
+            {saveFailure.outcome === "uncertain" && <label className="flex items-start gap-2">
+              <input type="checkbox" onChange={(event) => {
+                verificationRequired.current = !event.target.checked;
+                setRequiresVerification(!event.target.checked);
+              }} />
+              Ho verificato lo stato della prenotazione e intendo ripetere il salvataggio.
+            </label>}
+          </div>}
         </div>
       )}
 
@@ -910,13 +969,14 @@ export default function BookingForm({
                 type="submit"
                 name="intent"
                 value="save"
+                disabled={isSaving || requiresVerification}
                 className={`w-full rounded-xl px-5 py-3 text-[16px] font-bold text-white shadow-md transition sm:w-auto sm:px-8 sm:text-sm ${
                   isReturningToGoogleCalendarImport
                     ? "bg-amber-600 hover:bg-amber-700"
                     : "bg-zinc-900 hover:bg-zinc-700"
                 }`}
               >
-                {primaryButtonLabel}
+                {isSaving ? "Salvataggio in corso..." : primaryButtonLabel}
               </button>
 
               {!isEditing && (
@@ -924,9 +984,10 @@ export default function BookingForm({
                   type="submit"
                   name="intent"
                   value="save_and_new"
+                  disabled={isSaving || requiresVerification}
                   className="w-full rounded-xl border border-zinc-900 bg-white px-5 py-3 text-[16px] font-bold text-zinc-900 shadow-sm transition hover:bg-zinc-50 sm:w-auto sm:px-8 sm:text-sm"
                 >
-                  Salva e Nuova
+                  {isSaving ? "Salvataggio in corso..." : "Salva e Nuova"}
                 </button>
               )}
             </>
@@ -934,6 +995,7 @@ export default function BookingForm({
 
           <button
             type="button"
+            disabled={isSaving}
             onClick={handleCancel}
             className="flex w-full items-center justify-center rounded-xl border border-zinc-300 bg-white px-5 py-3 text-[16px] font-bold text-zinc-700 transition hover:bg-zinc-100 sm:w-auto sm:px-8 sm:text-sm"
           >
@@ -941,6 +1003,7 @@ export default function BookingForm({
           </button>
         </div>
       </div>
+      </fieldset>
     </form>
   );
 }

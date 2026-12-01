@@ -143,6 +143,7 @@ export default async function NuovaPrenotazionePage({ searchParams }: PageProps)
         )}
 
         <BookingForm
+          key={saved && bookingId ? bookingId : "new"}
           channels={channels}
           experiences={experiences}
           today={today}

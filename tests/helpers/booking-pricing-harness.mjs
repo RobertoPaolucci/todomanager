@@ -3,9 +3,13 @@ import { readFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import vm from 'node:vm';
 import ts from 'typescript';
+import { webcrypto } from 'node:crypto';
+import { isRedirectError } from 'next/dist/client/components/redirect-error.js';
+import { getRedirectError } from 'next/dist/client/components/redirect.js';
 
 // Real application modules, with only framework/database/PDF drawing boundaries replaced.
-export function pricingHarness({ runEffects = false, fetch: fetchMock, authToken = 'fixture-session-token' } = {}) {
+export function pricingHarness({ runEffects = false, fetch: fetchMock, authToken = 'fixture-session-token',
+  queryFault, revalidateFault, actionOverride, authGetUser } = {}) {
   const channel = { id: 22, name: 'Test agency', type: 'agency', fattura_mensile_fmdq: true };
   const experience = { id: 7, name: 'Tour della Cinta Senese con pranzo', supplier_id: 3,
     business_unit_id: 1, supplier_unit_cost: 38, is_group_pricing: false, bokun_id: '956472' };
@@ -28,6 +32,14 @@ export function pricingHarness({ runEffects = false, fetch: fetchMock, authToken
     fmdq_monthly_invoices: [], suppliers: [booking.suppliers],
     google_calendar_import_staging: [], google_calendar_events: [], google_calendar_event_aliases: [] };
   const writes = [], pdfTexts = [], hooks = [], effects = [];
+  const logs = [], transitions = [], redirects = [];
+  class TestButton { constructor(value) { this.value = value; } }
+  class TestFormData extends FormData {
+    constructor(form) {
+      super();
+      if (form) for (const [key, value] of form.entries()) this.append(key, value);
+    }
+  }
   let hookIndex = 0, beforeUpdate = null;
   const db = {
     auth: {
@@ -65,6 +77,8 @@ export function pricingHarness({ runEffects = false, fetch: fetchMock, authToken
     };
     function run(single) {
       if (!tables[table]) throw new Error(`Unexpected table ${table}`);
+      const fault = queryFault?.({ table, operation, phase: 'before', payload });
+      if (fault) return fault;
       if (operation === 'update' && beforeUpdate) { const callback = beforeUpdate; beforeUpdate = null; callback(); }
       let rows = tables[table].filter(row => predicates.every(test => test(row))).slice(0, limit);
       if (operation !== 'select') writes.push({ table, operation, payload: structuredClone(payload) });
@@ -79,6 +93,8 @@ export function pricingHarness({ runEffects = false, fetch: fetchMock, authToken
         rows = [row];
       }
       if (operation === 'update') rows.forEach(row => Object.assign(row, structuredClone(payload)));
+      const lost = queryFault?.({ table, operation, phase: 'after', payload });
+      if (lost) return lost;
       return { data: structuredClone(single ? rows[0] ?? null : rows), error: null };
     }
     return q;
@@ -95,20 +111,31 @@ export function pricingHarness({ runEffects = false, fetch: fetchMock, authToken
     const code = ts.transpileModule(source, { fileName: file.replace(/\.mjs$/, '.ts'), compilerOptions: {
       module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX,
     } }).outputText;
-    const jsx = (type, props) => ({ type, props });
+    const jsx = (type, props, key) => ({ type, props, key });
     const requireMock = name => {
+      if (name === 'server-only') return {};
+      if (name === 'next/dist/client/components/redirect-error') return { isRedirectError };
+      if (name === '@/app/prenotazioni/actions' && actionOverride) return actionOverride;
       if (name === '@/lib/server-action-auth') return loadServerActionAuth({
         cookies: async () => ({ get: key => key === 'tm-auth-token' && authToken ? { value: authToken } : undefined }),
-        getUser: db.auth.getUser,
+        getUser: authGetUser ?? db.auth.getUser,
       });
       if (name === '@/lib/supabase-server') return { supabaseServer: db };
       if (name === '@supabase/supabase-js') return { createClient: () => db };
-      if (name === 'next/cache') return { revalidatePath() {} };
-      if (name === 'next/navigation') return { redirect(path) { throw new Error(`REDIRECT:${path}`); } };
+      if (name === 'next/cache') return { revalidatePath(path) { revalidateFault?.(path); } };
+      if (name === 'next/navigation') return { redirect(path) {
+        redirects.push(path);
+        const error = getRedirectError(path, 'push', 303);
+        error.message = `REDIRECT:${path}`;
+        throw error;
+      } };
       if (name === 'next/server') return { NextResponse: { json: Response.json } };
       if (name === 'next/headers') return { cookies: async () => ({ get(key) { return key === 'tm-auth-token' && authToken ? { value: authToken } : undefined; } }) };
       if (name === 'react/jsx-runtime') return { jsx, jsxs: jsx };
-      if (name === 'react') return { useMemo: fn => fn(), useEffect(effect) { if (runEffects) effects.push(effect); }, useState(initial) {
+      if (name === 'react') return {
+        startTransition(fn) { transitions.push(Promise.resolve().then(fn).catch(error => error)); },
+        useRef(initial) { const i = hookIndex++; if (!(i in hooks)) hooks[i] = { current: initial }; return hooks[i]; },
+        useMemo: fn => fn(), useEffect(effect) { if (runEffects) effects.push(effect); }, useState(initial) {
         const i = hookIndex++;
         if (!(i in hooks)) hooks[i] = initial;
         return [hooks[i], value => { hooks[i] = typeof value === 'function' ? value(hooks[i]) : value; }];
@@ -126,7 +153,9 @@ export function pricingHarness({ runEffects = false, fetch: fetchMock, authToken
       throw new Error(`Unexpected import ${name}`);
     };
     vm.runInNewContext(code, { module: mod, exports: mod.exports, require: requireMock,
-      console: { log() {}, error() {}, warn() {} },
+      console: { info(value) { logs.push(JSON.parse(value)); }, log() {}, error(...args) { logs.push(args); }, warn() {} },
+      crypto: webcrypto, FormData: TestFormData, HTMLButtonElement: TestButton,
+      window: { scrollTo() {}, location: { href: '' } },
       process: { env: { GOOGLE_CALENDAR_WEBHOOK_SECRET: 'offline-test', NEXT_PUBLIC_SUPABASE_URL: 'offline-test', SUPABASE_SERVICE_ROLE_KEY: 'offline-test' } },
       fetch: fetchMock, Date, Set, Map, Error, Response, Request, URL, URLSearchParams, Buffer, Uint8Array }, { filename: file });
     cache.set(file, mod.exports);
@@ -162,6 +191,7 @@ export function pricingHarness({ runEffects = false, fetch: fetchMock, authToken
       today: '2026-09-29', initialData: booking, isEditing: true, ...props });
   }
   return { db, tables, booking, experience, channel, price, writes, pdfTexts, load, form, save, webhook, renderForm,
+    logs, redirects, TestButton, transitions,
     flushEffects() { for (const effect of effects.splice(0)) effect(); },
     beforeUpdate(callback) { beforeUpdate = callback; } };
 }
