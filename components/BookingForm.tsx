@@ -3,6 +3,7 @@
 import { useMemo, useState, useEffect, useRef, startTransition, type FormEvent } from "react";
 import { isRedirectError } from "next/dist/client/components/redirect-error";
 import { bookingSaveCorrelationId, safeBookingReturnTo, uncertainSaveMessage, type BookingSaveFailure } from "@/lib/booking-save-result";
+import { beginSupplierPaymentIntent } from "@/lib/supplier-payment-intent";
 import { createBooking, updateBooking } from "@/app/prenotazioni/actions";
 import { resolveParticipantPrice, type TierPricingRule, applyBookingAgreement, parseAgreedUnitPrice, assertFmdqAgreementRates, isDirectFmdqAgreementContext, roundBookingMoney } from "@/lib/booking-pricing";
 
@@ -378,6 +379,7 @@ export default function BookingForm({
     startTransition(async () => {
       let navigating = false;
       let correlationId = "";
+      let completeOperation: (() => void) | undefined;
       const showFailure = (failure: BookingSaveFailure) => {
         verificationRequired.current = failure.outcome !== "not_saved";
         setRequiresVerification(verificationRequired.current);
@@ -388,8 +390,10 @@ export default function BookingForm({
       try {
         correlationId = bookingSaveCorrelationId(null);
         formData.set("save_correlation_id", correlationId);
+        completeOperation = await beginSupplierPaymentIntent(formData, isEditing ? "booking-update" : "booking-create");
         const action = isEditing ? updateBooking : createBooking;
         const result = await action(formData);
+        if (result?.outcome === "saved") completeOperation();
         // A missing/unusable response does not prove that the write failed.
         showFailure(result?.error ? result : {
           code: "SAVE_UNCERTAIN", outcome: "uncertain", error: uncertainSaveMessage, correlationId,
@@ -397,6 +401,7 @@ export default function BookingForm({
       } catch (error) {
         if (isRedirectError(error)) {
           navigating = true;
+          completeOperation?.();
           throw error; // Let the Next.js redirect boundary handle navigation.
         }
         showFailure({ code: "SAVE_UNCERTAIN", outcome: "uncertain", error: uncertainSaveMessage, correlationId });

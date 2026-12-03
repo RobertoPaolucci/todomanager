@@ -5,9 +5,9 @@ import Link from "next/link";
 import Sidebar from "@/components/Sidebar";
 import SectionCard from "@/components/SectionCard";
 import { supabaseServer } from "@/lib/supabase-server";
-import { addSupplierPayment } from "../actions";
+import SupplierPaymentForm from "../SupplierPaymentForm";
 import PaymentBulkSelector from "../PaymentBulkSelector";
-import { getSelectableAmount } from "../payment-selection";
+import { getSelectableAmount, getCurrentPaidAmount as getBookingPaidAmount } from "../payment-selection";
 
 function formatEuro(value: number) {
   return new Intl.NumberFormat("it-IT", {
@@ -39,17 +39,6 @@ function getBusinessUnitBadgeClass(code: string | null | undefined) {
     return "border-violet-200 bg-violet-50 text-violet-700";
   }
   return "border-zinc-200 bg-zinc-50 text-zinc-600";
-}
-
-function getBookingPaidAmount(booking: any, isInternalBooking: boolean) {
-  const costo = Number(booking.total_supplier_cost || 0);
-
-  if (booking.is_cancelled) return 0;
-  if (isInternalBooking) return costo;
-  if (booking.supplier_payment_status === "paid") return costo;
-
-  const rawPaid = Number(booking.supplier_amount_paid || 0);
-  return Math.max(0, Math.min(rawPaid, costo));
 }
 
 const PAYMENT_METHOD_OPTIONS = [
@@ -173,7 +162,7 @@ export default async function DettaglioPagamentiFornitorePage({
       stato = "Annullato";
     } else if (isInternalBooking) {
       stato = "Auto-Saldato";
-    } else if (booking.supplier_payment_status === "paid" || pagato >= costo) {
+    } else if (pagato >= costo) {
       stato = "Pagato";
     } else if (pagato > 0) {
       stato = "Parziale";
@@ -773,7 +762,7 @@ export default async function DettaglioPagamentiFornitorePage({
               Registra Pagamento
             </h2>
 
-            <form action={addSupplierPayment} className="space-y-4">
+            <SupplierPaymentForm>
               <input type="hidden" name="supplier_id" value={supplierId} />
               <input
                 type="hidden"
@@ -871,7 +860,7 @@ export default async function DettaglioPagamentiFornitorePage({
                   Salva Pagamento
                 </button>
               </div>
-            </form>
+            </SupplierPaymentForm>
           </div>
         </div>
       )}

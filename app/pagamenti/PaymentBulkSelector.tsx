@@ -1,8 +1,9 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
+import { useMemo, useRef, useState, useTransition } from "react";
 import { bulkMarkSupplierPaymentsPaid } from "./actions";
 import { PAYMENT_METHOD_OPTIONS } from "./payment-selection";
+import { beginSupplierPaymentIntent } from "@/lib/supplier-payment-intent";
 
 type Movement = {
   id: number;
@@ -39,6 +40,7 @@ export default function PaymentBulkSelector({ supplierId, rows, today, returnToP
   const [selected, setSelected] = useState<number[]>([]);
   const [method, setMethod] = useState("Bonifico Bancario");
   const [isPending, startTransition] = useTransition();
+  const submitting = useRef(false);
   const [message, setMessage] = useState<{ ok: number[]; errors: { id: number; reason: string }[] } | null>(null);
 
   const years = useMemo(() => Array.from(new Set(rows.map((row) => row.booking_date?.slice(0, 4)).filter(Boolean))).sort().reverse() as string[], [rows]);
@@ -64,18 +66,29 @@ export default function PaymentBulkSelector({ supplierId, rows, today, returnToP
   }
 
   function submit() {
-    if (!selectedRows.length) return;
+    if (submitting.current || !selectedRows.length) return;
     const confirmed = window.confirm(`Confermi il pagamento di ${selectedRows.length} movimenti per un totale di ${euro(total)}?`);
     if (!confirmed) return;
+    submitting.current = true;
     const formData = new FormData();
     formData.set("supplier_id", String(supplierId));
-    formData.set("booking_ids", JSON.stringify(selectedRows.map((row) => row.id)));
+    formData.set("selected_payments", JSON.stringify(
+      Object.fromEntries(selectedRows.map(row => [row.id, row.selectableCents / 100]))
+    ));
     formData.set("payment_method", method);
     formData.set("payment_date", today);
     startTransition(async () => {
-      const result = await bulkMarkSupplierPaymentsPaid(formData);
-      setMessage({ ok: result.paid, errors: result.failures });
-      setSelected((current) => current.filter((id) => !result.paid.includes(id)));
+      try {
+        const complete = await beginSupplierPaymentIntent(formData, "supplier-payment-bulk");
+        const result = await bulkMarkSupplierPaymentsPaid(formData);
+        if (result.confirmed) complete();
+        setMessage({ ok: result.paid, errors: result.failures });
+        setSelected((current) => current.filter((id) => !result.paid.includes(id)));
+      } catch {
+        setMessage({ ok: [], errors: [{ id: 0, reason: "Esito non verificato. Ripeti la stessa richiesta per recuperare il risultato." }] });
+      } finally {
+        submitting.current = false;
+      }
     });
   }
 

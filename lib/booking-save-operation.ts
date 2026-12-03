@@ -18,7 +18,6 @@ export class BookingSaveOperation {
   private stage: Stage = "start";
   private outcome: BookingSaveFailure["outcome"] = "not_saved";
   private bookingId?: number;
-  private postWriteFailed = false;
 
   constructor(readonly correlationId: string, private readonly operation: "create" | "update") {
     this.mark("start");
@@ -73,11 +72,6 @@ export class BookingSaveOperation {
     return this.failure("SAVE_FAILED", message);
   }
 
-  postWriteFailure = () => {
-    this.postWriteFailed = true;
-    this.log("error", "SAVED_WITH_WARNING");
-  };
-
   savedWarning(): BookingSaveFailure {
     return this.failure("SAVED_WITH_WARNING", "La prenotazione è stata salvata, ma non è stato possibile completare tutte le operazioni successive. Non ripetere il salvataggio: verifica la prenotazione e gli eventuali pagamenti, comunicando il codice operazione all'assistenza.");
   }
@@ -89,13 +83,12 @@ export class BookingSaveOperation {
     return this.readFailure();
   }
 
-  hasPostWriteFailure() { return this.postWriteFailed; }
 }
 
 export async function runBookingSave(
   formData: FormData,
   operation: "create" | "update",
-  work: (save: BookingSaveOperation) => Promise<Result>,
+  work: (save: BookingSaveOperation, actor: string) => Promise<Result>,
 ): Promise<BookingSaveFailure> {
   const save = new BookingSaveOperation(bookingSaveCorrelationId(formData.get("save_correlation_id")), operation);
   let result: Result;
@@ -104,14 +97,13 @@ export async function runBookingSave(
     const authorization = await authorizeServerAction();
     if ("error" in authorization) return save.failure(authorization.code, authorization.error);
     save.mark("validation");
-    result = await work(save);
+    result = await work(save, authorization.user.id);
   } catch {
     return save.exception();
   }
   if ("error" in result) {
     return "code" in result ? result : save.failure("VALIDATION", result.error);
   }
-  if (save.hasPostWriteFailure()) return save.savedWarning();
   // Next.js redirect is control flow and must stay outside the error catch.
   save.mark("redirect");
   redirect(result.redirectTo);

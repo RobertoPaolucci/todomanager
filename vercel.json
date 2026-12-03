@@ -2,7 +2,8 @@
   "git": {
     "deploymentEnabled": {
       "phase-5-webhook-security": false,
-      "phase-6-1-supplier-payment-business-unit": false
+      "phase-6-1-supplier-payment-business-unit": false,
+      "phase-6-2-atomic-supplier-payments": false
     }
   }
 }

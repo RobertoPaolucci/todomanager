@@ -4,7 +4,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import vm from 'node:vm';
 import ts from 'typescript';
-import { webcrypto } from 'node:crypto';
+import * as nodeCrypto from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
 import { loadServerActionAuth } from './helpers/server-action-auth-harness.mjs';
 import { pricingHarness } from './helpers/booking-pricing-harness.mjs';
@@ -26,6 +26,7 @@ const inventory = {
 };
 const version = `v1:${'a'.repeat(32)}`;
 const user = { id: 'verified-operator', role: 'authenticated', is_anonymous: false };
+const { webcrypto } = nodeCrypto;
 
 function argsFor(name) {
   if (name.startsWith('acknowledge')) return [1, version];
@@ -38,7 +39,7 @@ function argsFor(name) {
     channel_id: 1, experience_id: 1, supplier_id: 1, business_unit_id: 1,
     booking_date: '2026-10-01', booking_created_at: '2026-09-01', customer_name: 'Customer',
     notification_id: 1, month: '2026-10', amount: 10, payment_date: '2026-10-01',
-    payment_method: 'Bonifico Bancario', booking_ids: '[1]', row_ids: 1,
+    payment_method: 'Bonifico Bancario', selected_payments: '{"1":10}', row_ids: 1,
     // Forged client fields must not influence identity or bypass authorization.
     actor_id: 'forged-admin', role: 'authenticated', is_anonymous: 'false',
   })) form.set(key, String(value));
@@ -81,6 +82,7 @@ function actionHarness(options = {}) {
       console: { info() {}, error() { events.push('log'); } },
       require(name) {
         if (name === 'server-only') return {};
+        if (name === 'node:crypto') return nodeCrypto;
         if (name === '@/lib/server-action-auth') return auth;
         if (name === '@/lib/supabase-server') return { supabaseServer: db };
         if (name === 'next/cache') return { revalidatePath() { events.push('revalidate'); } };

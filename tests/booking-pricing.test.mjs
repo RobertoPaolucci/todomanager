@@ -47,15 +47,15 @@ test('2010 simulation: NULL preserves 950; agreement 30 gives 25 paying, 27 seat
 });
 
 for (const status of ['pending', 'partial', 'paid', null]) {
-  test(`missing payment fields preserve ${status} status and history even after changing cost`, async () => {
+  test(`changing cost with ${status} status preserves the recorded amount and movements`, async () => {
     const h = pricingHarness(); h.booking.supplier_payment_status = status;
     const before = structuredClone(h.tables.supplier_payments);
     await h.save({ agreed_unit_price: 30 });
-    assert.equal(h.booking.supplier_payment_status, status);
+    assert.equal(h.booking.supplier_payment_status, 'partial');
     assert.equal(h.booking.supplier_amount_paid, 123);
     assert.deepEqual(h.tables.supplier_payments, before);
     const payload = h.writes.at(-1).payload;
-    for (const field of ['customer_payment_status', 'supplier_payment_status', 'supplier_amount_paid']) assert.equal(Object.hasOwn(payload, field), false);
+    for (const field of ['customer_payment_status', 'supplier_amount_paid']) assert.equal(Object.hasOwn(payload, field), false);
   });
 }
 
@@ -68,10 +68,29 @@ test('concurrent payment is not overwritten by an unrelated booking save', async
   assert.equal(h.tables.supplier_payments.length, 1);
 });
 
+test('Bókun repricing preserves the recorded payment and updates the supplier balance status', async () => {
+  const h = pricingHarness();
+  Object.assign(h.booking, { supplier_amount_paid: 950, supplier_payment_status: 'paid' });
+  assert.equal((await h.webhook({ adults: 26 })).status, 200);
+  assert.equal(h.booking.total_supplier_cost, 988);
+  assert.equal(h.booking.supplier_amount_paid, 950);
+  assert.equal(h.booking.supplier_payment_status, 'partial');
+  assert.equal(h.tables.supplier_payments.length, 1);
+});
+
+test('Bókun cannot apply stale accounting state after a concurrent supplier payment', async () => {
+  const h = pricingHarness();
+  h.beforeUpdate(() => Object.assign(h.booking, { supplier_amount_paid: 950, supplier_payment_status: 'paid' }));
+  assert.equal((await h.webhook({ adults: 26 })).status, 409);
+  assert.equal(h.booking.total_supplier_cost, 950);
+  assert.equal(h.booking.supplier_amount_paid, 950);
+  assert.equal(h.booking.supplier_payment_status, 'paid');
+});
+
 test('booking save refuses a concurrently changed agreement instead of overwriting it', async () => {
   const h = pricingHarness();
   h.beforeUpdate(() => { h.booking.agreed_unit_price = 31; h.booking.total_to_you = 775; });
-  assert.match((await h.save({ agreed_unit_price: 30 })).error, /cambiato durante/);
+  assert.match((await h.save({ agreed_unit_price: 30 })).error, /cambiata durante/);
   assert.equal(h.booking.agreed_unit_price, 31);
   assert.equal(h.booking.total_to_you, 775);
   assert.equal(h.tables.supplier_payments.length, 1);

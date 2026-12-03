@@ -22,13 +22,14 @@ export function getCurrentPaidAmount(booking: Pick<PaymentBooking,
 >, isInternalBooking: boolean) {
   const costo = Number(booking.total_supplier_cost || 0);
   if (booking.is_cancelled) return 0;
-  if (isInternalBooking || booking.supplier_payment_status === "paid") return costo;
-  return Math.max(0, Math.min(Number(booking.supplier_amount_paid || 0), costo));
+  if (isInternalBooking) return costo;
+  const paid = Math.max(0, Number(booking.supplier_amount_paid || 0));
+  return paid === 0 && booking.supplier_payment_status === "paid" ? costo : paid;
 }
 
 export function getSelectableAmount(booking: PaymentBooking, internal: boolean, today: string) {
   if (booking.is_cancelled || internal || !booking.booking_date || booking.booking_date > today ||
-    !booking.business_unit_id || booking.supplier_payment_status === "paid") return 0;
+    !booking.business_unit_id) return 0;
   const residual = Number(booking.total_supplier_cost || 0) - getCurrentPaidAmount(booking, internal);
   return Number.isFinite(residual) ? Math.max(0, Math.round(residual * 100)) : 0;
 }

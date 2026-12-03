@@ -5,6 +5,7 @@ import Link from "next/link";
 import Sidebar from "@/components/Sidebar";
 import SectionCard from "@/components/SectionCard";
 import { supabaseServer } from "@/lib/supabase-server";
+import { getCurrentPaidAmount as getBookingPaidAmount } from "./payment-selection";
 
 const BOOKINGS_PAGE_SIZE = 1000;
 
@@ -26,20 +27,6 @@ function formatEuro(value: number) {
     style: "currency",
     currency: "EUR",
   }).format(value);
-}
-
-function getBookingPaidAmount(
-  booking: PaymentBookingRow,
-  isInternalBooking: boolean
-) {
-  const costo = Number(booking.total_supplier_cost || 0);
-
-  if (booking.is_cancelled) return 0;
-  if (isInternalBooking) return costo;
-  if (booking.supplier_payment_status === "paid") return costo;
-
-  const rawPaid = Number(booking.supplier_amount_paid || 0);
-  return Math.max(0, Math.min(rawPaid, costo));
 }
 
 function getBookingPeopleCount(booking: PaymentBookingRow) {

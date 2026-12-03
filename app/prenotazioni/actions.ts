@@ -2,6 +2,7 @@
 
 import { requireServerActionUser } from "@/lib/server-action-auth";
 import { runBookingSave } from "@/lib/booking-save-operation";
+import { supplierPaymentError, supplierPaymentOperation } from "@/lib/supplier-payment-operation";
 import { safeBookingReturnTo } from "@/lib/booking-save-result";
 
 import { revalidatePath } from "next/cache";
@@ -163,135 +164,22 @@ async function resolveBookingReference(params: {
   return await getNextBookingReferenceByPrefix(prefix);
 }
 
-function getEffectiveSupplierPaid(input: {
-  is_cancelled?: boolean | null;
-  supplier_payment_status?: string | null;
-  supplier_amount_paid?: number | string | null;
-  total_supplier_cost?: number | string | null;
-}) {
-  const costo = Number(input.total_supplier_cost || 0);
-  const rawPaid = Number(input.supplier_amount_paid || 0);
-  const status = String(input.supplier_payment_status || "")
-    .trim()
-    .toLowerCase();
-
-  if (input.is_cancelled) return 0;
-  if (status === "paid") return round2(costo);
-
-  return round2(Math.max(0, Math.min(rawPaid, costo)));
-}
-
-async function insertSupplierPaymentMovement(params: {
-  supplier_id: number;
-  business_unit_id: number;
-  amount: number;
-  payment_date: string;
-  payment_method: string;
-  note: string;
-}, onError: () => void) {
-  const roundedAmount = round2(params.amount);
-
-  if (Math.abs(roundedAmount) < 0.01) return;
-  if (!isPaymentScopeId(params.supplier_id) || !isPaymentScopeId(params.business_unit_id)) {
-    onError();
-    return;
-  }
-
-  const { error } = await supabaseServer.from("supplier_payments").insert({
-    supplier_id: params.supplier_id,
-    business_unit_id: params.business_unit_id,
-    amount: roundedAmount,
-    payment_date: params.payment_date,
-    payment_method: params.payment_method || "Bonifico Bancario",
-    notes: params.note,
-  });
-
-  if (error) {
-    onError();
-  }
-}
-
-function isPaymentScopeId(id: number) {
-  return Number.isSafeInteger(id) && id > 0;
-}
-
-async function syncSupplierPaymentsFromBookingChange(params: {
-  bookingId: number;
-  bookingReference: string | null;
-  customerName: string | null;
-  oldSupplierId: number;
-  newSupplierId: number;
-  oldBusinessUnitId: number;
-  newBusinessUnitId: number;
-  oldPaidAmount: number;
-  newPaidAmount: number;
-  paymentDate: string;
-  paymentMethod: string;
-}, onError: () => void) {
-  const refPart = params.bookingReference ? ` - ${params.bookingReference}` : "";
-  const namePart = params.customerName ? ` - ${params.customerName}` : "";
-  const label = `prenotazione #${params.bookingId}${refPart}${namePart}`;
-
-  if (params.oldSupplierId === params.newSupplierId) {
-    // A delta cannot move a previously paid balance between business units.
-    if (params.oldPaidAmount > 0 && params.oldBusinessUnitId !== params.newBusinessUnitId) {
-      onError();
-      return;
-    }
-    const delta = round2(params.newPaidAmount - params.oldPaidAmount);
-
-    if (Math.abs(delta) < 0.01) return;
-
-    const note =
-      delta > 0
-        ? `Registrazione pagamento da Modifica Prenotazione - ${label}`
-        : `Storno pagamento da Modifica Prenotazione - ${label}`;
-
-    await insertSupplierPaymentMovement({
-      supplier_id: params.newSupplierId,
-      business_unit_id: params.newBusinessUnitId,
-      amount: delta,
-      payment_date: params.paymentDate,
-      payment_method: params.paymentMethod,
-      note,
-    }, onError);
-
-    return;
-  }
-
-  if ((params.oldPaidAmount > 0 && (!isPaymentScopeId(params.oldSupplierId) || !isPaymentScopeId(params.oldBusinessUnitId)))
-    || (params.newPaidAmount > 0 && (!isPaymentScopeId(params.newSupplierId) || !isPaymentScopeId(params.newBusinessUnitId)))) {
-    onError();
-    return;
-  }
-
-  if (params.oldPaidAmount > 0) {
-    await insertSupplierPaymentMovement({
-      supplier_id: params.oldSupplierId,
-      business_unit_id: params.oldBusinessUnitId,
-      amount: -round2(params.oldPaidAmount),
-      payment_date: params.paymentDate,
-      payment_method: params.paymentMethod,
-      note: `Storno per cambio fornitore da Modifica Prenotazione - ${label}`,
-    }, onError);
-  }
-
-  if (params.newPaidAmount > 0) {
-    await insertSupplierPaymentMovement({
-      supplier_id: params.newSupplierId,
-      business_unit_id: params.newBusinessUnitId,
-      amount: round2(params.newPaidAmount),
-      payment_date: params.paymentDate,
-      payment_method: params.paymentMethod,
-      note: `Registrazione pagamento per cambio fornitore da Modifica Prenotazione - ${label}`,
-    }, onError);
-  }
-}
-
 export async function createBooking(formData: FormData) {
-  return runBookingSave(formData, "create", async (save) => {
+  return runBookingSave(formData, "create", async (save, actor) => {
   const returnTo = safeBookingReturnTo(formData.get("returnTo"));
   const intent = String(formData.get("intent") || "save").trim();
+  const operation = supplierPaymentOperation(formData, actor, "create");
+  const destination = (id: number) => intent === "save_and_new"
+    ? `/prenotazioni/nuova?saved=1&bookingId=${id}`
+    : `/prenotazioni/${id}/modifica?returnTo=${encodeURIComponent(returnTo)}&justCreated=true`;
+  const previous = await operation.previous<{ id: number }>();
+  if (previous?.unavailable) {
+    save.mark("database_write");
+    return save.writeFailure(null);
+  }
+  if (previous && "conflict" in previous) return save.conflict("Questo identificativo appartiene a un salvataggio diverso.");
+  if (previous?.result?.id) return { redirectTo: destination(previous.result.id) };
+
 
   const channel_id = Number(formData.get("channel_id") || 0);
   const experience_id = Number(formData.get("experience_id") || 0);
@@ -386,6 +274,7 @@ export async function createBooking(formData: FormData) {
   }
   const business_unit_id = Number(experience.business_unit_id);
   let supplier_unit_cost = Number(experience.supplier_unit_cost || 0);
+  let newChannelPrice: Record<string, unknown> | undefined;
 
   const { data: storedPriceRowData, error: priceError } = await supabaseServer
     .from("experience_channel_prices")
@@ -450,7 +339,7 @@ export async function createBooking(formData: FormData) {
       new_supplier_child_unit_cost ?? supplier_unit_cost;
 
     if (your_unit_price > 0) {
-      await supabaseServer.from("experience_channel_prices").insert({
+      newChannelPrice = {
         experience_id,
         channel_id,
         your_unit_price,
@@ -458,7 +347,7 @@ export async function createBooking(formData: FormData) {
         public_unit_price,
         public_child_unit_price: new_public_child_unit_price,
         supplier_child_unit_cost: new_supplier_child_unit_cost,
-      });
+      };
     } else {
       return { error: "⚠️ Prezzo mancante. Inserisci i prezzi per procedere." };
     }
@@ -509,10 +398,8 @@ export async function createBooking(formData: FormData) {
   const shouldAutoGenerateBookingReference =
     isAutoReferenceChannel(channel) && !manual_booking_reference;
 
-  let insertedBooking: { id: number; booking_reference: string | null; business_unit_id: number | null; supplier_id: number | null } | null =
-    null;
-  let insertError: { code?: string } | null = null;
-  let savedBookingReference: string | null = null;
+  let insertedBooking: { id: number } | null = null;
+  let insertError: { code?: string; message?: string } | null = null;
 
   const maxAttempts = shouldAutoGenerateBookingReference ? 5 : 1;
 
@@ -523,9 +410,10 @@ export async function createBooking(formData: FormData) {
     });
 
     save.mark("database_write");
-    const { data, error } = await supabaseServer
-      .from("bookings")
-      .insert({
+    const { data, error } = await operation.write<{ id: number }>({
+      payment_date: getTodayDate(), payment_method: supplier_payment_method,
+      price: newChannelPrice,
+      booking: {
         business_unit_id,
         channel_id,
         booking_source: channel.name,
@@ -564,13 +452,11 @@ export async function createBooking(formData: FormData) {
         supplier_amount_paid,
         notes: notes || null,
         is_cancelled: false,
-      })
-      .select("id, booking_reference, business_unit_id, supplier_id")
-      .single();
+      },
+    });
 
     if (!error) {
       insertedBooking = data;
-      savedBookingReference = data?.booking_reference ?? booking_reference ?? null;
       insertError = null;
       break;
     }
@@ -593,34 +479,12 @@ export async function createBooking(formData: FormData) {
       return save.conflict("⚠️ Attenzione: Questo Numero di Riferimento esiste già. Usa un codice diverso.");
     }
 
-    return save.writeFailure(insertError);
+    const message = supplierPaymentError(insertError);
+    return message ? save.conflict(message) : save.writeFailure(insertError);
   }
 
   save.confirmed(insertedBooking.id);
   save.mark("post_write");
-
-  const initialPaidAmount = getEffectiveSupplierPaid({
-    is_cancelled: false,
-    supplier_payment_status,
-    supplier_amount_paid,
-    total_supplier_cost,
-  });
-
-  if (initialPaidAmount > 0 && (insertedBooking.business_unit_id !== business_unit_id ||
-    insertedBooking.supplier_id !== experience.supplier_id)) {
-    save.postWriteFailure();
-  } else if (initialPaidAmount > 0) {
-    await insertSupplierPaymentMovement({
-      supplier_id: Number(insertedBooking.supplier_id),
-      business_unit_id: Number(insertedBooking.business_unit_id),
-      amount: initialPaidAmount,
-      payment_date: getTodayDate(),
-      payment_method: supplier_payment_method,
-      note: `Registrazione pagamento da Nuova Prenotazione - prenotazione #${insertedBooking.id}${
-        savedBookingReference ? ` - ${savedBookingReference}` : ""
-      }${customer_name ? ` - ${customer_name}` : ""}`,
-    }, save.postWriteFailure);
-  }
 
   save.mark("revalidation");
   revalidatePath("/prenotazioni");
@@ -631,25 +495,22 @@ export async function createBooking(formData: FormData) {
   }
   revalidatePath("/");
 
-  const newBookingId = insertedBooking.id;
-
-  if (!newBookingId) {
-    return { redirectTo: returnTo };
-  }
-
-  if (intent === "save_and_new") {
-    return { redirectTo: `/prenotazioni/nuova?saved=1&bookingId=${newBookingId}` };
-  }
-
-  return { redirectTo: `/prenotazioni/${newBookingId}/modifica?returnTo=${encodeURIComponent(
-      returnTo
-    )}&justCreated=true` };
+  return { redirectTo: destination(insertedBooking.id) };
   });
 }
 
 export async function updateBooking(formData: FormData) {
-  return runBookingSave(formData, "update", async (save) => {
+  return runBookingSave(formData, "update", async (save, actor) => {
   const returnTo = safeBookingReturnTo(formData.get("returnTo"));
+  const operation = supplierPaymentOperation(formData, actor, "update");
+  const previous = await operation.previous<{ id: number }>();
+  if (previous?.unavailable) {
+    save.mark("database_write");
+    return save.writeFailure(null);
+  }
+  if (previous && "conflict" in previous) return save.conflict("Questo identificativo appartiene a un salvataggio diverso.");
+  if (previous?.result?.id) return { redirectTo: returnTo };
+
   const id = Number(formData.get("id") || 0);
   const channel_id = Number(formData.get("channel_id") || 0);
   const experience_id = Number(formData.get("experience_id") || 0);
@@ -711,7 +572,6 @@ export async function updateBooking(formData: FormData) {
   if (!formData.has("customer_payment_status")) customer_payment_status = currentBooking.customer_payment_status;
   if (!formData.has("supplier_payment_status")) supplier_payment_status = currentBooking.supplier_payment_status;
   if (!formData.has("supplier_amount_paid")) supplier_amount_paid = currentBooking.supplier_amount_paid;
-  const paymentEditRequested = formData.has("supplier_payment_status") || formData.has("supplier_amount_paid");
 
   const { data: experience, error: experienceError } = await supabaseServer
     .from("experiences")
@@ -765,6 +625,7 @@ export async function updateBooking(formData: FormData) {
   }
   const business_unit_id = Number(experience.business_unit_id);
   let supplier_unit_cost = Number(experience.supplier_unit_cost || 0);
+  let newChannelPrice: Record<string, unknown> | undefined;
 
   const preserveEconomics = Number(currentBooking.experience_id) === experience_id
     && Number(currentBooking.channel_id) === channel_id
@@ -834,7 +695,7 @@ export async function updateBooking(formData: FormData) {
         new_supplier_child_unit_cost ?? supplier_unit_cost;
 
       if (your_unit_price > 0) {
-        await supabaseServer.from("experience_channel_prices").insert({
+        newChannelPrice = {
           experience_id,
           channel_id,
           your_unit_price,
@@ -842,7 +703,7 @@ export async function updateBooking(formData: FormData) {
           public_unit_price,
           public_child_unit_price: new_public_child_unit_price,
           supplier_child_unit_cost: new_supplier_child_unit_cost,
-        });
+        };
       } else {
         return { error: "⚠️ Prezzo mancante. Inserisci i prezzi per procedere." };
       }
@@ -909,20 +770,6 @@ export async function updateBooking(formData: FormData) {
   const { your_unit_price, public_unit_price, total_to_you, total_customer, total_supplier_cost, margin_total } = calculated;
   supplier_unit_cost = calculated.supplier_unit_cost;
 
-  const oldPaidAmount = getEffectiveSupplierPaid({
-    is_cancelled: currentBooking.is_cancelled,
-    supplier_payment_status: currentBooking.supplier_payment_status,
-    supplier_amount_paid: currentBooking.supplier_amount_paid,
-    total_supplier_cost: currentBooking.total_supplier_cost,
-  });
-
-  const newPaidAmount = getEffectiveSupplierPaid({
-    is_cancelled: currentBooking.is_cancelled,
-    supplier_payment_status,
-    supplier_amount_paid,
-    total_supplier_cost,
-  });
-
   const oldSupplierId = Number(currentBooking.supplier_id || 0);
   const newSupplierId = Number(experience.supplier_id || 0);
 
@@ -931,11 +778,26 @@ export async function updateBooking(formData: FormData) {
   const referenceChanged = formData.has("booking_reference") &&
     String(raw_booking_reference ?? "") !== String(currentBooking.booking_reference ?? "");
   const channelChanged = channel_id !== Number(currentBooking.channel_id);
-  const finalBookingReference = referenceChanged ? submittedBookingReference : currentBooking.booking_reference;
 
-  let updateQuery = supabaseServer
-    .from("bookings")
-    .update({
+  save.mark("database_write");
+  const { data: updated, error } = await operation.write<{ id: number }>({
+    booking_id: id,
+    payment_date: getTodayDate(), payment_method: supplier_payment_method,
+    price: newChannelPrice,
+    expected: {
+      supplier_id: currentBooking.supplier_id,
+      business_unit_id: currentBooking.business_unit_id,
+      total_supplier_cost: currentBooking.total_supplier_cost,
+      supplier_amount_paid: currentBooking.supplier_amount_paid,
+      supplier_payment_status: currentBooking.supplier_payment_status,
+      is_cancelled: currentBooking.is_cancelled,
+      agreed_unit_price: currentBooking.agreed_unit_price,
+      adults: currentBooking.adults,
+      children: currentBooking.children,
+      experience_id: currentBooking.experience_id,
+      channel_id: currentBooking.channel_id,
+    },
+    booking: {
       business_unit_id,
       ...(channelChanged ? { channel_id, booking_source: channel.name } : {}),
       experience_id,
@@ -965,60 +827,19 @@ export async function updateBooking(formData: FormData) {
       ...(formData.has("supplier_payment_status") ? { supplier_payment_status } : {}),
       ...(formData.has("supplier_amount_paid") ? { supplier_amount_paid } : {}),
       notes,
-    })
-    .eq("id", id);
-
-  updateQuery = currentBooking.agreed_unit_price == null
-    ? updateQuery.is("agreed_unit_price", null)
-    : updateQuery.eq("agreed_unit_price", currentBooking.agreed_unit_price);
-  if (paymentEditRequested) {
-    updateQuery = currentBooking.business_unit_id == null
-      ? updateQuery.is("business_unit_id", null)
-      : updateQuery.eq("business_unit_id", currentBooking.business_unit_id);
-    updateQuery = currentBooking.supplier_id == null
-      ? updateQuery.is("supplier_id", null)
-      : updateQuery.eq("supplier_id", currentBooking.supplier_id);
-  }
-  save.mark("database_write");
-  const { data: updated, error } = await updateQuery.select("id, business_unit_id, supplier_id");
-  // An explicit empty result proves no row matched. A missing/malformed response
-  // must not be confused with that conflict after a potentially committed write.
-  if (!error && Array.isArray(updated) && updated.length === 0) {
-    return save.conflict(paymentEditRequested
-      ? "La prenotazione è cambiata durante il salvataggio. Ricaricala prima di riprovare."
-      : "Il prezzo concordato è cambiato durante il salvataggio. Ricarica la prenotazione prima di riprovare.");
-  }
-
+    },
+  });
   if (error) {
     if (isDuplicateBookingReferenceError(error)) {
-      return save.conflict("⚠️ Attenzione: Questo Numero di Riferimento è già usato da un'altra prenotazione.");
+      return save.conflict("Questo numero di riferimento è già usato da un’altra prenotazione.");
     }
-    return save.writeFailure(error);
+    const message = supplierPaymentError(error);
+    return message ? save.conflict(message) : save.writeFailure(error);
   }
-  if (!Array.isArray(updated) || updated.length !== 1 || updated[0]?.id !== id) {
-    return save.writeFailure(null);
-  }
+  if (updated?.id !== id) return save.writeFailure(null);
 
   save.confirmed(id);
   save.mark("post_write");
-  if (paymentEditRequested && (updated[0].business_unit_id !== business_unit_id ||
-    updated[0].supplier_id !== experience.supplier_id)) {
-    save.postWriteFailure();
-  } else if (paymentEditRequested) await syncSupplierPaymentsFromBookingChange({
-    bookingId: id,
-    bookingReference:
-      finalBookingReference ?? currentBooking.booking_reference ?? null,
-    customerName: customer_name || currentBooking.customer_name || null,
-    oldSupplierId,
-    newSupplierId,
-    oldBusinessUnitId: Number(currentBooking.business_unit_id),
-    newBusinessUnitId: Number(updated[0].business_unit_id),
-    oldPaidAmount,
-    newPaidAmount,
-    paymentDate: getTodayDate(),
-    paymentMethod: supplier_payment_method,
-  }, save.postWriteFailure);
-
   save.mark("revalidation");
   revalidatePath("/prenotazioni");
   revalidatePath(`/prenotazioni/${id}/modifica`);

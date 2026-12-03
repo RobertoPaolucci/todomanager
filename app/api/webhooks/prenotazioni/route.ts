@@ -42,6 +42,8 @@ type ExistingBooking = {
   total_to_you: number | null;
   total_customer: number | null;
   total_supplier_cost: number | null;
+  supplier_amount_paid?: number | null;
+  supplier_payment_status?: string | null;
   margin_total: number | null;
   booking_created_at: string | null;
   [key: string]: any;
@@ -1322,7 +1324,7 @@ export async function POST(req: Request) {
       ? cleanString(body.booking_reference)
       : "";
 
-    const bookingData = {
+    const bookingData: BookingData = {
       ...(bokunBookingReference ? {
         bokun_booking_reference: bokunBookingReference,
         ...(bokunItemReference ? { bokun_item_reference: bokunItemReference } : {}),
@@ -1396,6 +1398,10 @@ export async function POST(req: Request) {
             : existing.booking_created_at || incomingEventDate,
           notes: finalNotes,
           was_modified: nextWasModified,
+          ...(changedFields.includes("total_supplier_cost") && Number(existing.supplier_amount_paid) > 0
+            ? { supplier_payment_status: Number(existing.supplier_amount_paid) >= Number(bookingData.total_supplier_cost)
+              ? "paid" : "partial" }
+            : {}),
         };
 
         let updateQuery = supabaseServer
@@ -1406,6 +1412,22 @@ export async function POST(req: Request) {
         updateQuery = existing.agreed_unit_price == null
           ? updateQuery.is("agreed_unit_price", null)
           : updateQuery.eq("agreed_unit_price", existing.agreed_unit_price);
+        const scopeChanged = changedFields.includes("supplier_id") || changedFields.includes("business_unit_id");
+        const costChanged = changedFields.includes("total_supplier_cost");
+        if (scopeChanged || costChanged) {
+          const paid = Number(existing.supplier_amount_paid ?? 0);
+          const markedPaid = existing.supplier_payment_status === "paid";
+          if ((scopeChanged && (paid > 0 || markedPaid)) || (costChanged && markedPaid && paid <= 0)) {
+            return json({ error: "Pagamento fornitore da verificare prima di modificare costo o attribuzione." },
+              { status: 409 }, "supplier_payment_review");
+          }
+          // A receipt recorded after the event was read can change eligibility.
+          for (const field of ["supplier_amount_paid", "supplier_payment_status"] as const) {
+            updateQuery = existing[field] == null
+              ? updateQuery.is(field, null)
+              : updateQuery.eq(field, existing[field]);
+          }
+        }
         if (bokunBookingReference) {
           updateQuery = updateQuery.eq("business_unit_id", businessUnitId)
             .eq("bokun_booking_reference", bokunBookingReference);
@@ -1416,7 +1438,7 @@ export async function POST(req: Request) {
           throw new Error(updateError.message);
         }
         if (!updated) return json({ success: false, retryable: true,
-          error: "Prezzo concordato modificato durante l'aggiornamento: ripetere l'evento." }, { status: 409 });
+          error: "Prenotazione modificata durante l'aggiornamento: ripetere l'evento." }, { status: 409 });
 
         actionResult = "updated";
       }

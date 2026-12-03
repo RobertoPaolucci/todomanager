@@ -86,7 +86,7 @@ for (const create of [true, false]) {
   }
 
   for (const throws of [false, true]) {
-    test(`${operation}: payment failure ${throws ? 'throws' : 'returns error'} after write is reported as saved`, async () => {
+    test(`${operation}: payment failure ${throws ? 'throws' : 'returns error'} rolls back the booking`, async () => {
       const h = pricingHarness({ queryFault(query) {
         if (query.table === 'supplier_payments') {
           if (throws) throw Error(privateDetail);
@@ -94,12 +94,12 @@ for (const create of [true, false]) {
         }
       } });
       const result = await h.save({ supplier_payment_status: 'paid', supplier_amount_paid: 950 }, create);
-      assert.equal(result.code, 'SAVED_WITH_WARNING');
-      assert.equal(result.outcome, 'saved');
-      assert.ok(result.bookingId);
-      assert.equal(h.writes.filter(bookingWrite).length, 1);
+      assert.equal(result.code, throws ? 'SAVE_UNCERTAIN' : 'SAVE_FAILED');
+      assert.equal(result.outcome, throws ? 'uncertain' : 'not_saved');
+      assert.equal(result.bookingId, undefined);
+      assert.equal(h.writes.filter(bookingWrite).length, 0);
       assert.equal(h.redirects.length, 0);
-      assert.ok(h.logs.some(log => log.stage === 'write_confirmed'));
+      assert.ok(!h.logs.some(log => log.stage === 'write_confirmed'));
       assert.ok(!JSON.stringify([result, h.logs]).includes(privateDetail));
     });
   }
@@ -186,17 +186,42 @@ test('save and new uses a new form identity only after a confirmed successful cr
   assert.equal(formNode(saved).props.initialData, undefined);
 });
 
-test('successful supplier change still attempts both existing movements if the first returns an error', async () => {
+test('a repeated booking form recovers the committed result before attempting another write', async () => {
+  const h = pricingHarness();
+  const fields = { supplier_operation_id: correlationId, supplier_amount_paid: 100, booking_reference: '' };
+  assert.equal((await h.save(fields, true)).saved, true);
+  assert.equal((await h.save(fields, true)).saved, true);
+  assert.equal(h.tables.bookings.length, 2);
+  assert.equal(h.tables.supplier_payments.length, 2);
+  assert.equal((await h.save({ ...fields, supplier_amount_paid: 101 }, true)).code, 'SAVE_FAILED');
+});
+
+test('a failed receipt lookup after a commit keeps the result uncertain for the same key', async () => {
+  let outage = false;
+  const h = pricingHarness({ queryFault(query) {
+    if (outage && query.table === 'supplier_payment_operations') return dbError('503');
+  } });
+  const fields = { supplier_operation_id: correlationId, supplier_amount_paid: 100 };
+  assert.equal((await h.save(fields, true)).saved, true);
+  outage = true;
+  assert.equal((await h.save(fields, true)).code, 'SAVE_UNCERTAIN');
+  assert.equal(h.tables.bookings.length, 2);
+  outage = false;
+  assert.equal((await h.save(fields, true)).saved, true);
+  assert.equal(h.tables.supplier_payments.length, 2);
+});
+
+test('supplier change stops and rolls back if the reversal fails', async () => {
   let payments = 0;
   const h = pricingHarness({ queryFault(query) {
     if (query.table === 'supplier_payments' && query.phase === 'before' && ++payments === 1) return dbError('23514');
   } });
   h.experience.supplier_id = 4;
   const result = await h.save({ supplier_amount_paid: 123 });
-  assert.equal(result.code, 'SAVED_WITH_WARNING');
-  assert.equal(payments, 2);
-  assert.equal(h.tables.supplier_payments.at(-1).amount, 123);
-  assert.equal(h.tables.supplier_payments.at(-1).supplier_id, 4);
+  assert.equal(result.code, 'SAVE_FAILED');
+  assert.equal(payments, 1);
+  assert.equal(h.booking.supplier_id, 3);
+  assert.equal(h.tables.supplier_payments.length, 1);
 });
 
 const paymentMovements = h => h.writes.filter(write => write.table === 'supplier_payments')
@@ -247,11 +272,11 @@ test('creation with a missing experience unit is rejected before recording a mov
   assert.deepEqual(h.writes, []);
 });
 
-test('creation with a missing supplier reports the saved booking without a movement', async () => {
+test('creation with a missing supplier rejects a paid booking', async () => {
   const h = pricingHarness();
   h.experience.supplier_id = null;
   const result = await h.save({ supplier_amount_paid: 80 }, true);
-  assert.equal(result.code, 'SAVED_WITH_WARNING');
+  assert.equal(result.code, 'SAVE_FAILED');
   assert.deepEqual(paymentMovements(h), []);
 });
 
@@ -261,7 +286,7 @@ for (const field of ['business_unit_id', 'supplier_id']) {
     h.booking[field] = null;
     h.experience.supplier_id = 4;
     const result = await h.save({ supplier_amount_paid: 100 });
-    assert.equal(result.code, 'SAVED_WITH_WARNING');
+    assert.equal(result.code, 'SAVE_FAILED');
     assert.deepEqual(paymentMovements(h), []);
   });
 
@@ -274,7 +299,7 @@ for (const field of ['business_unit_id', 'supplier_id']) {
         }
       } });
       const result = await h.save({ supplier_amount_paid: 100 }, create);
-      assert.equal(result.code, 'SAVED_WITH_WARNING');
+      assert.equal(result.code, 'SAVE_FAILED');
       assert.deepEqual(paymentMovements(h), []);
     });
   }
@@ -293,7 +318,7 @@ test('same supplier in another business unit never absorbs a previously paid bal
   const h = pricingHarness();
   h.experience.business_unit_id = 2;
   const result = await h.save({ supplier_amount_paid: 100 });
-  assert.equal(result.code, 'SAVED_WITH_WARNING');
+  assert.equal(result.code, 'SAVE_FAILED');
   assert.deepEqual(paymentMovements(h), []);
 });
 

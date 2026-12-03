@@ -31,7 +31,8 @@ export function pricingHarness({ runEffects = false, fetch: fetchMock, authToken
     supplier_payments: [{ id: 1, supplier_id: 3, amount: 123, notes: 'Existing payment' }],
     business_units: [{ id: 1, code: 'fmdq' }], business_unit_internal_suppliers: [{ business_unit_id: 1, supplier_id: 3 }],
     fmdq_monthly_invoices: [], suppliers: [booking.suppliers],
-    google_calendar_import_staging: [], google_calendar_events: [], google_calendar_event_aliases: [] };
+    google_calendar_import_staging: [], google_calendar_events: [], google_calendar_event_aliases: [],
+    supplier_payment_operations: [] };
   const writes = [], pdfTexts = [], hooks = [], effects = [];
   const logs = [], transitions = [], redirects = [];
   class TestButton { constructor(value) { this.value = value; } }
@@ -43,6 +44,83 @@ export function pricingHarness({ runEffects = false, fetch: fetchMock, authToken
   }
   let hookIndex = 0, beforeUpdate = null;
   const db = {
+    // Contract double for Server Action tests. The SQL itself runs in atomic-supplier-payments.test.mjs.
+    async rpc(name, { p_id, p_actor, p_fingerprint, p_kind, p_input }) {
+      if (name !== 'save_supplier_payment_operation' || !['create', 'update'].includes(p_kind)) {
+        throw new Error(`Unexpected RPC ${name} / ${p_kind}`);
+      }
+      const reject = message => ({ data: null, error: { code: '22023', message } });
+      const receipt = tables.supplier_payment_operations.find(row => row.id === p_id);
+      if (receipt) return receipt.actor_id === p_actor && receipt.fingerprint === p_fingerprint
+        ? { data: receipt.result, error: null } : reject('payment_operation_conflict');
+      const payload = structuredClone(p_input.booking);
+      const creating = p_kind === 'create';
+      const current = tables.bookings.find(row => row.id === p_input.booking_id);
+      if (!creating && beforeUpdate) { const callback = beforeUpdate; beforeUpdate = null; callback(); }
+      if (!creating && (!current || Object.entries(p_input.expected).some(([key, value]) => current[key] !== value))) {
+        return reject('booking_changed');
+      }
+      const snapshot = current && structuredClone(current);
+      const oldPaid = Number(current?.supplier_amount_paid || 0);
+      const next = { ...current, ...payload };
+      const scopeChanged = current && (current.business_unit_id !== next.business_unit_id || current.supplier_id !== next.supplier_id);
+      const explicit = Object.hasOwn(payload, 'supplier_amount_paid') || Object.hasOwn(payload, 'supplier_payment_status');
+      const cost = Number(next.total_supplier_cost || 0);
+      let paid = Number(next.supplier_amount_paid || 0);
+      if (explicit && next.supplier_payment_status === 'paid' &&
+        ((creating && !paid) || !Object.hasOwn(payload, 'supplier_amount_paid'))) paid = cost;
+      if (oldPaid && scopeChanged && (!explicit || current.supplier_id === next.supplier_id)) return reject('payment_scope_requires_review');
+      const costChanged = !creating && cost !== current.total_supplier_cost;
+      if (!oldPaid && current?.supplier_payment_status === 'paid' && (scopeChanged || costChanged || explicit)) {
+        return reject('legacy_payment_requires_review');
+      }
+      if ((paid && (!next.supplier_id || !next.business_unit_id)) ||
+        (explicit && oldPaid && (!current.supplier_id || !current.business_unit_id))) return reject('invalid_payment_scope');
+      if (explicit) payload.supplier_amount_paid = paid;
+      if (explicit || (oldPaid && costChanged)) {
+        payload.supplier_payment_status = !paid ? 'pending' : paid >= cost ? 'paid' : 'partial';
+      }
+      const counts = [writes.length, tables.bookings.length, tables.supplier_payments.length, tables.experience_channel_prices.length];
+      const rollback = () => {
+        if (current) { for (const key of Object.keys(current)) delete current[key]; Object.assign(current, snapshot); }
+        writes.length = counts[0];
+        tables.bookings.length = counts[1];
+        tables.supplier_payments.length = counts[2];
+        tables.experience_channel_prices.length = counts[3];
+      };
+      if (p_input.price) await db.from('experience_channel_prices').insert(p_input.price);
+      const written = creating ? await db.from('bookings').insert(payload).single()
+        : await db.from('bookings').update(payload).eq('id', current.id).single();
+      if (written.error || !written.data) {
+        if (writes.length === counts[0] || written.error?.code) rollback();
+        return written;
+      }
+      if (written.data.supplier_id !== next.supplier_id || written.data.business_unit_id !== next.business_unit_id) {
+        rollback();
+        return reject('booking_scope_changed');
+      }
+      const record = (supplier_id, business_unit_id, amount) =>
+        db.from('supplier_payments').insert({ supplier_id, business_unit_id, amount });
+      try {
+        if (explicit && !next.is_cancelled) {
+          if (scopeChanged && oldPaid) {
+            const reversal = await record(snapshot.supplier_id, snapshot.business_unit_id, -oldPaid);
+            if (reversal.error) { rollback(); return reversal; }
+          }
+          const delta = paid - (scopeChanged ? 0 : oldPaid);
+          if (delta) {
+            const movement = await record(next.supplier_id, next.business_unit_id, delta);
+            if (movement.error) { rollback(); return movement; }
+          }
+        }
+      } catch (error) {
+        rollback();
+        throw error;
+      }
+      const result = { id: written.data.id, booking_reference: written.data.booking_reference };
+      tables.supplier_payment_operations.push({ id: p_id, actor_id: p_actor, fingerprint: p_fingerprint, result });
+      return { data: result, error: null };
+    },
     auth: {
       async getUser(token) {
         if (token === 'fixture-session-token') {
@@ -152,11 +230,13 @@ export function pricingHarness({ runEffects = false, fetch: fetchMock, authToken
       if (name.startsWith('@/')) return load(/\.(ts|mjs)$/.test(name) ? name.slice(2) : `${name.slice(2)}.ts`);
       if (name.endsWith('.mjs') && name.startsWith('./')) return load(resolve(dirname(file), name));
       if (name === './actions') return load(resolve(dirname(file), 'actions.ts'));
+      if (name === '../payment-selection' || name === './payment-selection') return load(resolve(dirname(file), `${name}.ts`));
+      if (name === '../SupplierPaymentForm') return { default: name };
       throw new Error(`Unexpected import ${name}`);
     };
     vm.runInNewContext(code, { module: mod, exports: mod.exports, require: requireMock,
       console: { info(value) { logs.push(JSON.parse(value)); }, log() {}, error(...args) { logs.push(args); }, warn() {} },
-      crypto: webcrypto, FormData: TestFormData, HTMLButtonElement: TestButton,
+      crypto: webcrypto, TextEncoder, FormData: TestFormData, HTMLButtonElement: TestButton,
       window: { scrollTo() {}, location: { href: '' } },
       process: { env: { BOOKINGS_WEBHOOK_SECRET: 'offline-bookings-test', GOOGLE_CALENDAR_WEBHOOK_SECRET: 'offline-test', NEXT_PUBLIC_SUPABASE_URL: 'offline-test', SUPABASE_SERVICE_ROLE_KEY: 'offline-test' } },
       fetch: fetchMock, Date, Set, Map, Error, Response, Request, URL, URLSearchParams, Buffer, Uint8Array }, { filename: file });
