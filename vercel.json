@@ -1,0 +1,7 @@
+{
+  "git": {
+    "deploymentEnabled": {
+      "phase-5-webhook-security": false
+    }
+  }
+}
