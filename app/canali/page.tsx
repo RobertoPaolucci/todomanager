@@ -12,7 +12,7 @@ export default async function CanaliPage() {
     .select("*")
     .order("name");
 
-  if (error) console.error("Errore caricamento canali:", error.message);
+  if (error) console.error({ event: "channels_read_failed" });
 
   const allChannels = channels || [];
 

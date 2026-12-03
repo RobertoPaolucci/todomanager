@@ -1,3 +1,4 @@
+import * as crypto from "node:crypto";
 import { loadServerActionAuth } from './helpers/server-action-auth-harness.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -9,8 +10,8 @@ import ts from 'typescript';
 // Execute the real TypeScript route/actions with only Next and database I/O
 // replaced. No secrets, network, live database, or additional test dependency.
 const routeFile = 'app/api/webhooks/prenotazioni/route.ts';
-const auth = readFileSync(routeFile, 'utf8').match(/authHeader !== "([^"]+)"/)[1];
-function harness(seed = []) {
+const secret = "isolated-bookings-test-secret";
+function harness(seed = [], env = { BOOKINGS_WEBHOOK_SECRET: secret }) {
   const tables = {
     bookings: structuredClone(seed),
     channels: [{ id: 1, name: 'Direct' }, { id: 3, name: 'GetYourGuide' }],
@@ -23,9 +24,12 @@ function harness(seed = []) {
   };
   let forcedInsertError = null;
   let experienceError = null;
-  const errors = [];
+  const logs = [];
+  const capture = value => logs.push(JSON.parse(value));
+  let databaseCalls = 0;
   let emptyUpdate = false;
   const db = { from(table) {
+    databaseCalls++;
     let predicates = [], maximum = Infinity, sorting = null, operation = 'select', payload;
     const q = {
       select() { return q; },
@@ -75,6 +79,9 @@ function harness(seed = []) {
       fileName: path,
     });
     const requireMock = name => {
+      if (name === 'server-only') return {};
+      if (name === 'node:crypto') return crypto;
+      if (name === '@/lib/webhook-security') return load(resolve('lib/webhook-security.ts'));
       if (name === '@/lib/server-action-auth') return loadServerActionAuth();
       if (name === '@/lib/supabase-server') return { supabaseServer: db };
       if (name === 'next/cache') return { revalidatePath() {} };
@@ -86,20 +93,20 @@ function harness(seed = []) {
     };
     vm.runInNewContext(outputText, {
       exports: loadedModule.exports, module: loadedModule, require: requireMock,
-      console: { log() {}, error(...args) { errors.push(args); } }, Date, Set, Map, Error,
+      console: { info: capture, warn: capture, error: capture }, process: { env }, Date, Set, Map, Error, SyntaxError,
     }, { filename: path });
     cache.set(path, loadedModule.exports);
     return loadedModule.exports;
   }
   const route = load(resolve(routeFile));
   return {
-    tables, load, errors,
+    tables, load, logs, get databaseCalls() { return databaseCalls; },
     failExperience(error) { experienceError = error; },
     failInsert(error) { forcedInsertError = error; },
     returnEmptyUpdate() { emptyUpdate = true; },
-    async send(overrides = {}) {
+    async send(overrides = {}, authorization = `Bearer ${secret}`) {
       const response = await route.POST(new Request('http://localhost/api/webhooks/prenotazioni', {
-        method: 'POST', headers: { authorization: auth, 'content-type': 'application/json' },
+        method: 'POST', headers: { ...(authorization ? { authorization } : {}), 'content-type': 'application/json' },
         body: JSON.stringify({
           bokun_id: '100', bokun_booking_reference: 'GET-101955189',
           externalBookingReference: 'GYGBLHFXQZ7B', status: 'CONFIRMED',
@@ -128,9 +135,9 @@ for (const action of ['BOOKING_CONFIRMED', 'BOOKING_MODIFIED', 'BOOKING_CANCELLE
       });
       else assert.notEqual(result.body.error, 'Esperienza non trovata');
       assert.doesNotMatch(JSON.stringify(result.body), /XX123|internal detail|private/);
-      assert.ok(h.errors.length > 0);
-      if (kind === 'technical') assert.match(JSON.stringify(h.errors), /XX123.*internal detail.*private detail.*private hint/);
-      if (kind === 'duplicate') assert.match(JSON.stringify(h.errors), /CARDINALITY/);
+      assert.ok(h.logs.length > 0);
+      if (kind === 'technical') assert.match(JSON.stringify(h.logs), /experience_lookup_failed/);
+      if (kind === 'duplicate') assert.match(JSON.stringify(h.logs), /experience_cardinality/);
       assert.deepEqual(h.tables, before);
     }
   });
@@ -214,7 +221,7 @@ for (const action of ['BOOKING_CONFIRMED', 'BOOKING_MODIFIED', 'BOOKING_CANCELLE
       assert.equal(result.body.updated_existing_booking, false);
       assert.deepEqual(h.tables, before);
     }
-    assert.match(JSON.stringify(h.errors), /WIDGET CHANNEL CONFLICT/);
+    assert.match(JSON.stringify(h.logs), /bokun_channel_conflict/);
   });
 
   for (const ota of [2, 3, 5]) {
@@ -783,11 +790,13 @@ test('CSV reports unrelated UNIQUE failure instead of silently treating new rebo
   assert.equal(result.skipped, 0); assert.equal(result.errors.length, 1);
 });
 
-test('webhook exposes unrelated UNIQUE failure instead of claiming concurrent duplicate', async () => {
+test('webhook redacts unrelated UNIQUE failure without claiming concurrent duplicate', async () => {
   const h = harness(); h.failInsert({ code: '23505', message: 'legacy reference uniqueness still present' });
   const result = await h.send();
   assert.equal(result.status, 500);
-  assert.match(result.body.error, /legacy reference uniqueness/);
+  assert.equal(result.body.error, 'Errore interno webhook');
+  assert.ok(h.logs.some(log => log.stage === 'booking_insert' && log.status === 500));
+  assert.doesNotMatch(JSON.stringify(h.logs), /legacy reference uniqueness/);
   assert.equal(result.body.retryable, undefined);
 });
 
@@ -891,4 +900,44 @@ test('unmatched events cannot select same cart in another unit or legacy NULL sc
     assert.equal((await h.send({ bokun_id: '200', status })).status, 409);
   }
   assert.deepEqual(h.tables.bookings, before);
+});
+
+test("booking webhook fails closed before touching the database", async () => {
+  for (const [env, authorization, status] of [
+    [{ BOOKINGS_WEBHOOK_SECRET: secret }, "", 401],
+    [{ BOOKINGS_WEBHOOK_SECRET: secret }, "Bearer incorrect-booking-secret", 401],
+    [{ BOOKINGS_WEBHOOK_SECRET: secret }, secret, 401],
+    [{}, `Bearer ${secret}`, 503],
+    [{ BOOKINGS_WEBHOOK_SECRET: "   " }, `Bearer ${secret}`, 503],
+  ]) {
+    const h = harness([], env);
+    const result = await h.send({}, authorization);
+    assert.equal(result.status, status);
+    assert.equal(h.databaseCalls, 0);
+    assert.equal(h.tables.bookings.length, 0);
+    assert.doesNotMatch(JSON.stringify([result, h.logs]), /isolated-bookings-test-secret|incorrect-booking-secret/);
+  }
+});
+
+test("Make booking events retain their effects and log only technical diagnostics", async () => {
+  const h = harness();
+  const privateFields = {
+    customer_name: "Private Customer",
+    customer_email: "private-webhook@example.test",
+    customer_phone: "+390550012345",
+    notes: "Private booking description",
+  };
+  assert.equal((await h.send(privateFields)).body.action, "created");
+  assert.equal((await h.send({ ...privateFields, action: "BOOKING_MODIFIED", adults: 3 })).body.action, "updated");
+  assert.equal((await h.send({ ...privateFields, action: "BOOKING_CANCELLED" })).body.action, "updated");
+  assert.equal((await h.send({ ...privateFields, action: "BOOKING_CANCELLED" })).body.action, "unchanged");
+  assert.equal(h.tables.bookings.length, 1);
+  assert.equal(h.tables.bookings[0].is_cancelled, true);
+  assert.deepEqual(h.logs.filter(log => log.code).map(log => log.code), ["created", "updated", "cancelled", "unchanged"]);
+  h.failExperience({ message: privateFields.customer_email, details: privateFields.notes, hint: secret });
+  assert.equal((await h.send(privateFields)).status, 500);
+  const logs = JSON.stringify(h.logs);
+  for (const value of [...Object.values(privateFields), secret, "GET-101955189", "GYGBLHFXQZ7B"]) {
+    assert.ok(!logs.includes(value));
+  }
 });

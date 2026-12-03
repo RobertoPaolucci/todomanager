@@ -308,8 +308,8 @@ export default async function CognanelloPage({
     .order("id", { ascending: true });
 
   if (error) {
-    console.error("Errore query Cognanello:", error.message);
-    throw new Error(error.message);
+    console.error({ event: "cognanello_bookings_read_failed" });
+    throw new Error("Impossibile caricare le prenotazioni Cognanello.");
   }
 
   const rawBookings = (data || []) as BookingRow[];

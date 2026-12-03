@@ -60,6 +60,8 @@ function harness({ bookings = [], mappings = [], imports = [], staging = [], env
     return query;
   } };
   const cache = new Map();
+  const logs = [];
+  const capture = value => logs.push(JSON.parse(value));
   const environment = { VIATOR_EMAIL_WEBHOOK_SECRET: "isolated-test-secret", VIATOR_EMAIL_PROCESS_BOOKINGS: "false", ...env };
   function load(path) {
     path = resolve(path);
@@ -70,6 +72,7 @@ function harness({ bookings = [], mappings = [], imports = [], staging = [], env
     });
     const requireMock = name => {
       if (name === "node:crypto") return crypto;
+      if (name === "@/lib/webhook-security") return load("lib/webhook-security.ts");
       if (name === "server-only") return {};
       if (name === "@/lib/supabase-server") return { supabaseServer: db };
       if (name.startsWith("@/lib/viator-email-")) return load(`${name.replace("@/", "")}.ts`);
@@ -78,14 +81,14 @@ function harness({ bookings = [], mappings = [], imports = [], staging = [], env
     };
     vm.runInNewContext(outputText, {
       exports: loadedModule.exports, module: loadedModule, require: requireMock, process: { env: environment },
-      Response, Request, Buffer, Date, Set, Map, Error,
+      console: { info: capture, warn: capture, error: capture }, Response, Request, Buffer, Date, Set, Map, Error,
     }, { filename: path });
     cache.set(path, loadedModule.exports);
     return loadedModule.exports;
   }
   const route = load("app/api/webhooks/viator-email/route.ts");
   return {
-    tables, operations, load, db,
+    tables, operations, load, db, logs,
     fail(table, operation, extra = {}) { failures.push({ table, operation, ...extra }); },
     async send(overrides = {}, headers = {}, raw) {
       const response = await route.POST(new Request("http://localhost/api/webhooks/viator-email", {
@@ -466,4 +469,20 @@ test("internal review API provides scoped paginated metadata and detail, without
   assert.equal((await repository.getViatorEmailImport(h.db, 1)).raw_body, confirmed);
   assert.equal(await repository.getViatorEmailImport(h.db, 3), null);
   await assert.rejects(repository.listViatorEmailImports(h.db, { limit: -1 }), /invalid_review_filter/);
+});
+
+test("Viator Make webhook logs no message content, personal fields or authorization", async () => {
+  const h = harness();
+  const data = {
+    message_id: "private-mail-message", sender: "private-mail@example.test",
+    subject: "Private mail subject", body: confirmed + "\nPrivate Mail Customer +390550012345",
+  };
+  assert.equal((await h.send(data)).status, 200);
+  assert.equal((await h.send(data)).body.duplicate, true);
+  assert.equal((await h.send(data, { authorization: "Bearer rejected-mail-secret" })).status, 401);
+  const logs = JSON.stringify(h.logs);
+  assert.ok(h.logs.some(log => log.stage === "archive_result" && log.duplicate === true));
+  for (const value of [...Object.values(data), "Private Mail Customer", "+390550012345", "isolated-test-secret", "rejected-mail-secret"]) {
+    assert.ok(!logs.includes(value));
+  }
 });

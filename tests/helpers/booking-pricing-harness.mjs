@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import vm from 'node:vm';
 import ts from 'typescript';
-import { webcrypto } from 'node:crypto';
+import * as nodeCrypto from 'node:crypto';
+const { webcrypto } = nodeCrypto;
 import { isRedirectError } from 'next/dist/client/components/redirect-error.js';
 import { getRedirectError } from 'next/dist/client/components/redirect.js';
 
@@ -113,6 +114,7 @@ export function pricingHarness({ runEffects = false, fetch: fetchMock, authToken
     } }).outputText;
     const jsx = (type, props, key) => ({ type, props, key });
     const requireMock = name => {
+      if (name === "node:crypto") return nodeCrypto;
       if (name === 'server-only') return {};
       if (name === 'next/dist/client/components/redirect-error') return { isRedirectError };
       if (name === '@/app/prenotazioni/actions' && actionOverride) return actionOverride;
@@ -156,7 +158,7 @@ export function pricingHarness({ runEffects = false, fetch: fetchMock, authToken
       console: { info(value) { logs.push(JSON.parse(value)); }, log() {}, error(...args) { logs.push(args); }, warn() {} },
       crypto: webcrypto, FormData: TestFormData, HTMLButtonElement: TestButton,
       window: { scrollTo() {}, location: { href: '' } },
-      process: { env: { GOOGLE_CALENDAR_WEBHOOK_SECRET: 'offline-test', NEXT_PUBLIC_SUPABASE_URL: 'offline-test', SUPABASE_SERVICE_ROLE_KEY: 'offline-test' } },
+      process: { env: { BOOKINGS_WEBHOOK_SECRET: 'offline-bookings-test', GOOGLE_CALENDAR_WEBHOOK_SECRET: 'offline-test', NEXT_PUBLIC_SUPABASE_URL: 'offline-test', SUPABASE_SERVICE_ROLE_KEY: 'offline-test' } },
       fetch: fetchMock, Date, Set, Map, Error, Response, Request, URL, URLSearchParams, Buffer, Uint8Array }, { filename: file });
     cache.set(file, mod.exports);
     return mod.exports;
@@ -173,7 +175,7 @@ export function pricingHarness({ runEffects = false, fetch: fetchMock, authToken
     catch (error) { if (error.message.startsWith('REDIRECT:')) return { saved: true }; throw error; }
   }
   async function webhook(values = {}) {
-    const auth = readFileSync('app/api/webhooks/prenotazioni/route.ts', 'utf8').match(/authHeader !== "([^"]+)"/)[1];
+    const auth = "Bearer offline-bookings-test";
     const response = await load('app/api/webhooks/prenotazioni/route.ts').POST(new Request('http://local.test/webhook', {
       method: 'POST', headers: { authorization: auth, 'content-type': 'application/json' },
       body: JSON.stringify({ bokun_id: experience.bokun_id, bokun_booking_reference: booking.bokun_booking_reference,

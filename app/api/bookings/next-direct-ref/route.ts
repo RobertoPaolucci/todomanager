@@ -88,7 +88,7 @@ export async function GET(request: Request) {
 
   if (channelError || !channel) {
     return NextResponse.json(
-      { error: channelError?.message || "Canale non trovato" },
+      { error: "Canale non trovato" },
       { status: 404 }
     );
   }
@@ -107,7 +107,7 @@ export async function GET(request: Request) {
     .limit(1000);
 
   if (error) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json({ error: "Impossibile generare il riferimento" }, { status: 500 });
   }
 
   const maxProgressive = (data ?? []).reduce((max, row) => {

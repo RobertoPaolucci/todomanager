@@ -1,3 +1,4 @@
+import { matchesWebhookSecret, webhookDiagnostic } from "@/lib/webhook-security";
 import { NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
 import { supabaseServer } from "@/lib/supabase-server";
@@ -322,13 +323,6 @@ function resolveWidgetChannel(
   const incomingId = toOptionalNumber(body.channel_id);
   const existingId = existing?.channel_id;
   const fail: (message: string) => never = (message) => {
-    console.error("BOKUN WIDGET CHANNEL CONFLICT", {
-      message, bokun_booking_reference: bokunBookingReference,
-      business_unit_id: businessUnitId, booking_id: existing?.id ?? null,
-      incoming_channel_id: body.channel_id ?? null,
-      existing_channel_id: existingId ?? null,
-      bokun_channel_id: body.bokun_channel_id,
-    });
     throw new BokunChannelError(message);
   };
 
@@ -909,64 +903,11 @@ async function findExistingBooking(params: {
     broadSearch: true,
   });
 
-  console.log(
-    "CANCEL MATCH DEBUG",
-    JSON.stringify(
-      {
-        incoming: {
-          bookingReferences,
-          experienceId,
-          bookingDate,
-          bookingTime,
-          channelId,
-          totalPeople,
-          customerName,
-          customerEmail,
-          customerPhone,
-        },
-        same_experience_candidates: sameExperienceList.map((c) => ({
-          id: c.id,
-          booking_reference: c.booking_reference,
-          customer_name: c.customer_name,
-          booking_time: c.booking_time,
-          total_people: c.total_people,
-          channel_id: c.channel_id,
-          experience_id: c.experience_id,
-        })),
-        same_experience_ranked: sameExperienceResult.ranked.map((r) => ({
-          id: r.candidate.id,
-          booking_reference: r.candidate.booking_reference,
-          customer_name: r.candidate.customer_name,
-          booking_time: r.candidate.booking_time,
-          total_people: r.candidate.total_people,
-          channel_id: r.candidate.channel_id,
-          experience_id: r.candidate.experience_id,
-          score: r.score,
-        })),
-        same_date_candidates: sameDateList.map((c) => ({
-          id: c.id,
-          booking_reference: c.booking_reference,
-          customer_name: c.customer_name,
-          booking_time: c.booking_time,
-          total_people: c.total_people,
-          channel_id: c.channel_id,
-          experience_id: c.experience_id,
-        })),
-        same_date_ranked: sameDateResult.ranked.map((r) => ({
-          id: r.candidate.id,
-          booking_reference: r.candidate.booking_reference,
-          customer_name: r.candidate.customer_name,
-          booking_time: r.candidate.booking_time,
-          total_people: r.candidate.total_people,
-          channel_id: r.candidate.channel_id,
-          experience_id: r.candidate.experience_id,
-          score: r.score,
-        })),
-      },
-      null,
-      2
-    )
-  );
+  webhookDiagnostic("prenotazioni", "cancellation_heuristic", 200, {
+    same_experience_candidates: sameExperienceList.length,
+    same_date_candidates: sameDateList.length,
+    matched: Boolean(sameDateResult.match),
+  });
 
   if (sameDateResult.match) {
     return {
@@ -980,16 +921,30 @@ async function findExistingBooking(params: {
 }
 
 export async function POST(req: Request) {
+  let stage = "authentication";
+  let eventType: "CANCELLED" | "MODIFIED" | "CONFIRMED" | null = null;
+  let bookingId: number | null = null;
+  function json(body: unknown, init?: ResponseInit, code?: string) {
+    webhookDiagnostic("prenotazioni", stage, init?.status ?? 200, {
+      event_type: eventType, booking_id: bookingId, code: code ?? null,
+    });
+    return NextResponse.json(body, init);
+  }
+
+  const secret = process.env.BOOKINGS_WEBHOOK_SECRET;
+  if (!secret?.trim()) {
+    return json({ error: "Webhook non configurato" }, { status: 503 }, "webhook_not_configured");
+  }
+  if (!matchesWebhookSecret(req.headers.get("authorization"), `Bearer ${secret}`)) {
+    return json({ error: "Non autorizzato" }, { status: 401 }, "unauthorized");
+  }
+
   try {
-    const authHeader = req.headers.get("authorization");
-
-    if (authHeader !== "Bearer TuscanyTours-Webhook-Secret-2026") {
-      return NextResponse.json({ error: "Non autorizzato" }, { status: 401 });
-    }
-
+    stage = "payload";
     const body = await req.json();
-
-    console.log("WEBHOOK PRENOTAZIONE BODY:", JSON.stringify(body, null, 2));
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return json({ error: "Payload non valido" }, { status: 400 }, "invalid_payload");
+    }
 
     const rawBokunId = cleanString(body.bokun_id);
     const resolvedBokunId = BOKUN_ID_ALIASES[rawBokunId] ?? rawBokunId;
@@ -1024,37 +979,27 @@ export async function POST(req: Request) {
       action === "BOOKING_ITEM_CANCELLED";
     const isModified =
       status === "MODIFIED" || action === "MODIFIED" || action === "BOOKING_MODIFIED";
-    const eventType = isCancelled
+    eventType = isCancelled
       ? "CANCELLED"
       : isModified
         ? "MODIFIED"
         : "CONFIRMED";
     const incomingEventDate = getIncomingEventDate(body);
 
-    console.log("WEBHOOK EVENT DETECTED", {
-      event_type: eventType,
-      status,
-      action,
-      candidate_references: incomingBookingReferences,
-    });
+    webhookDiagnostic("prenotazioni", "received", 200, { event_type: eventType });
 
     if (!rawBokunId) {
-      return NextResponse.json({ error: "bokun_id mancante" }, { status: 400 });
+      return json({ error: "bokun_id mancante" }, { status: 400 });
     }
 
     if (!incomingBookingReference && !bokunBookingReference && !isCancelled) {
-      return NextResponse.json(
+      return json(
         { error: "booking_reference mancante" },
         { status: 400 }
       );
     }
 
-    if (resolvedBokunId !== rawBokunId) {
-      console.log("BOKUN ID ALIAS APPLICATO", {
-        ricevuto: rawBokunId,
-        usato_per_todo_manager: resolvedBokunId,
-      });
-    }
+    stage = "experience_lookup";
 
     const { data: experiences, error: experienceError } = await supabaseServer
       .from("experiences")
@@ -1065,27 +1010,15 @@ export async function POST(req: Request) {
       .limit(2);
 
     if (experienceError) {
-      console.error("BOKUN EXPERIENCE LOOKUP ERROR", {
-        bokun_id_ricevuto: rawBokunId, bokun_id_risolto: resolvedBokunId,
-        error: experienceError,
-      });
-      return NextResponse.json({ error: "Errore tecnico nella risoluzione dell'esperienza" }, { status: 500 });
+      return json({ error: "Errore tecnico nella risoluzione dell'esperienza" }, { status: 500 }, "experience_lookup_failed");
     }
     if (experiences && experiences.length > 1) {
-      console.error("BOKUN EXPERIENCE CARDINALITY ERROR", {
-        bokun_id_ricevuto: rawBokunId, bokun_id_risolto: resolvedBokunId,
-        experiences: experiences.map(item => ({ id: item.id, business_unit_id: item.business_unit_id })),
-      });
-      return NextResponse.json({ error: "Risoluzione dell'esperienza ambigua" }, { status: 500 });
+      return json({ error: "Risoluzione dell'esperienza ambigua" }, { status: 500 }, "experience_cardinality");
     }
     const experience = experiences?.[0];
     if (!experience) {
-      console.error("ESPERIENZA NON TROVATA", {
-        bokun_id_ricevuto: rawBokunId,
-        bokun_id_risolto: resolvedBokunId,
-      });
 
-      return NextResponse.json(
+      return json(
         {
           error: "Esperienza non trovata",
           bokun_id_ricevuto: rawBokunId,
@@ -1096,7 +1029,7 @@ export async function POST(req: Request) {
     }
 
     if (!experience.business_unit_id) {
-      return NextResponse.json(
+      return json(
         { error: "Esperienza senza business_unit_id" },
         { status: 500 }
       );
@@ -1107,6 +1040,7 @@ export async function POST(req: Request) {
 
     // Cancellation identity is authoritative: never enter legacy/heuristic matching.
     if (isCancelled && bokunBookingReference) {
+      stage = "cancellation_match";
       const { data: candidates, error: matchError } = await supabaseServer
         .from("bookings").select("*")
         .eq("business_unit_id", businessUnitId)
@@ -1115,6 +1049,7 @@ export async function POST(req: Request) {
 
       const booking = candidates?.length === 1
         ? candidates[0] as ExistingBooking : null;
+      bookingId = booking?.id ?? null;
       const diagnostics = {
         matched_booking_id: booking?.id ?? null,
         matched_bokun_booking_reference: booking?.bokun_booking_reference ?? null,
@@ -1124,7 +1059,7 @@ export async function POST(req: Request) {
         business_unit_id: businessUnitId,
       };
       if (!booking || Number(booking.experience_id) !== Number(experience.id)) {
-        return NextResponse.json({
+        return json({
           ...diagnostics, success: false, skipped: true,
           updated_existing_booking: false,
           reason: "bokun_reconciliation_required",
@@ -1138,6 +1073,7 @@ export async function POST(req: Request) {
       }
 
       if (isWidget) resolveWidgetChannel(body, businessUnitId, booking, bokunBookingReference);
+      stage = "cancellation_write";
       const unchanged = booking.is_cancelled === true;
       if (!unchanged) {
         const notes = stripSystemAlert(cleanString(booking.notes));
@@ -1154,7 +1090,7 @@ export async function POST(req: Request) {
           .select("id").maybeSingle();
         if (updateError) throw new Error(updateError.message);
         if (!updated || updated.id !== booking.id) {
-          return NextResponse.json({
+          return json({
             ...diagnostics, success: false, updated_existing_booking: false,
             reason: "bokun_update_not_verified",
             error: "Aggiornamento della prenotazione Bókun non verificato: riconciliare prima di ripetere l'evento.",
@@ -1163,7 +1099,7 @@ export async function POST(req: Request) {
         revalidatePath("/");
         revalidatePath("/prenotazioni");
       }
-      return NextResponse.json({
+      return json({
         ...diagnostics, success: true, action: unchanged ? "unchanged" : "updated",
         bokun_id_ricevuto: rawBokunId, bokun_id_risolto: resolvedBokunId,
         matched_existing_booking: true, updated_existing_booking: !unchanged,
@@ -1171,9 +1107,10 @@ export async function POST(req: Request) {
         changed_fields: unchanged ? [] : ["is_cancelled"],
         preserved_existing_reference: Boolean(booking.booking_reference),
         applied_channel_price: false, totals: null,
-      });
+      }, undefined, unchanged ? "unchanged" : "cancelled");
     }
 
+    stage = "booking_match";
     const identifiedBokunBooking = bokunBookingReference
       ? await findBokunBooking(supabaseServer, businessUnitId, bokunBookingReference, incomingBookingReferences) as ExistingBooking | null
       : null;
@@ -1186,14 +1123,9 @@ export async function POST(req: Request) {
         (identifiedBokunBooking && resolveChannel(identifiedBokunBooking, identifiedBokunBooking.booking_reference || ""));
 
     if (!resolvedChannel) {
-      console.error(
-        "Canale non riconosciuto. Payload:",
-        JSON.stringify(body, null, 2)
-      );
-
-      return NextResponse.json(
+      return json(
         { error: "Canale non riconosciuto: prenotazione non salvata" },
-        { status: 400 }
+        { status: 400 }, "unknown_channel"
       );
     }
 
@@ -1234,6 +1166,7 @@ export async function POST(req: Request) {
       totalPeople: incomingTotalPeople > 0 ? incomingTotalPeople : null,
     });
     const existing = existingMatch?.booking || null;
+    bookingId = existing?.id ?? null;
     if (existing?.superseded_by_booking_id || (existing?.bokun_item_reference && bokunItemReference
       && existing.bokun_item_reference !== bokunItemReference)) {
       throw new BokunIdentityError("Identità item Bókun modificata o prenotazione archiviata: revisione necessaria.");
@@ -1261,49 +1194,13 @@ export async function POST(req: Request) {
       throw new BokunIdentityError("Booking Bókun già associato a un'altra esperienza: verificare i prodotti della prenotazione.");
     }
 
-    console.log("WEBHOOK BOOKING MATCH", {
-      event_type: eventType,
-      candidate_references: incomingBookingReferences,
-      matched_booking_id: existing?.id || null,
-      matched_reference: existingMatch?.matchedReference || null,
-      used_heuristic_match: existingMatch?.usedHeuristicMatch || false,
-    });
-
     if ((isModified || isCancelled) && !existing) {
-      console.log(
-        "WEBHOOK EVENT SKIPPED: ORIGINAL BOOKING NOT FOUND",
-        JSON.stringify(
-          {
-            event_type: eventType,
-            final_operation: "SKIP",
-            incoming: {
-              booking_references: incomingBookingReferences,
-              bokun_id_ricevuto: rawBokunId,
-              bokun_id_risolto: resolvedBokunId,
-              resolved_experience_id: experience.id,
-              booking_date: incomingBookingDate,
-              booking_time: incomingBookingTime,
-              channel_id: channelId,
-              customer_name: incomingCustomerName,
-              customer_email: incomingCustomerEmail,
-              customer_phone: incomingCustomerPhone,
-              adults: adultsFromBody,
-              children: childrenFromBody,
-              infants: infantsFromBody,
-              total_people: incomingTotalPeople,
-            },
-          },
-          null,
-          2
-        )
-      );
-
-      return NextResponse.json({
+      return json({
         success: false,
         skipped: true,
         reason:
           `${eventType} ricevuto ma prenotazione esistente non trovata. Nessun dato aggiornato per evitare duplicati o abbinamenti sbagliati.`,
-      }, { status: bokunBookingReference ? 409 : 200 });
+      }, { status: bokunBookingReference ? 409 : 200 }, "original_booking_not_found");
     }
 
     const finalCustomerName = firstNonEmpty(
@@ -1343,13 +1240,14 @@ export async function POST(req: Request) {
       throw new BokunIdentityError("Totale partecipanti discordante dalle categorie adults/children/infants: nessun importo aggiornato.");
     }
 
+    stage = "pricing";
     let priceRule = await getExperienceChannelPrice({
       experienceId: Number(experience.id),
       channelId,
     });
 
     if (!isCancelled && !priceRule) {
-      return NextResponse.json(
+      return json(
         {
           error:
             "Prezzo canale mancante: prenotazione non salvata per evitare importi a zero. Configura experience_channel_prices per questa esperienza e questo canale.",
@@ -1372,13 +1270,13 @@ export async function POST(req: Request) {
     const protectedSnapshot = tiered && samePricingContext && agreement === null
       && existing.total_to_you_source == null;
     if (!isCancelled && protectedSnapshot && !sameParticipants) {
-      return NextResponse.json({ error: "Importi manuali o storici protetti: variazione partecipanti da verificare manualmente." }, { status: 409 });
+      return json({ error: "Importi manuali o storici protetti: variazione partecipanti da verificare manualmente." }, { status: 409 });
     }
     const preserveSnapshot = tiered && existing && (protectedSnapshot || (sameParticipants && agreement === null
       && sourceBookingTotal(body.source_total_price) === null));
     if (priceRule && !isCancelled && !preserveSnapshot) {
       try { priceRule = resolveParticipantPrice(priceRule, finalAdults, finalChildren, Boolean(experience.is_group_pricing)); }
-      catch (error) { return NextResponse.json({ error: error instanceof Error ? error.message : "Tariffa assente." }, { status: 400 }); }
+      catch (error) { return json({ error: error instanceof Error ? error.message : "Tariffa assente." }, { status: 400 }); }
     }
     let economicData = preserveSnapshot || isCancelled ? {} : priceRule
       ? calculateBookingEconomics({
@@ -1477,6 +1375,7 @@ export async function POST(req: Request) {
     let actionResult: "created" | "updated" | "unchanged" = "created";
     let changedFields: string[] = [];
 
+    stage = existing ? "booking_update" : "booking_insert";
     if (existing) {
       changedFields = getChangedFields(existing, bookingData);
 
@@ -1516,7 +1415,7 @@ export async function POST(req: Request) {
         if (updateError) {
           throw new Error(updateError.message);
         }
-        if (!updated) return NextResponse.json({ success: false, retryable: true,
+        if (!updated) return json({ success: false, retryable: true,
           error: "Prezzo concordato modificato durante l'aggiornamento: ripetere l'evento." }, { status: 409 });
 
         actionResult = "updated";
@@ -1538,7 +1437,7 @@ export async function POST(req: Request) {
         if (bokunBookingReference && insertError.code === "23505") {
           const concurrentBooking = await findBokunBooking(supabaseServer, businessUnitId, bokunBookingReference, incomingBookingReferences);
           if (concurrentBooking) {
-            return NextResponse.json({ success: false, retryable: true, error: "Conflitto di inserimento Bókun: ripetere lo stesso evento." }, { status: 409 });
+            return json({ success: false, retryable: true, error: "Conflitto di inserimento Bókun: ripetere lo stesso evento." }, { status: 409 }, "duplicate_insert");
           }
         }
         throw new Error(insertError.message);
@@ -1547,26 +1446,10 @@ export async function POST(req: Request) {
       actionResult = "created";
     }
 
-    const finalOperation = isCancelled
-      ? "CANCEL"
-      : existing
-        ? "UPDATE"
-        : "INSERT";
-
-    console.log("WEBHOOK FINAL OPERATION", {
-      event_type: eventType,
-      final_operation: finalOperation,
-      action_result: actionResult,
-      candidate_references: incomingBookingReferences,
-      matched_reference: existingMatch?.matchedReference || null,
-      used_heuristic_match: existingMatch?.usedHeuristicMatch || false,
-      booking_id: existing?.id || null,
-    });
-
     revalidatePath("/");
     revalidatePath("/prenotazioni");
 
-    return NextResponse.json({
+    return json({
       success: true,
       action: actionResult,
       bokun_id_ricevuto: rawBokunId,
@@ -1589,18 +1472,20 @@ export async function POST(req: Request) {
             total_supplier_cost: (bookingData as any).total_supplier_cost,
             margin_total: (bookingData as any).margin_total,
           },
-    });
-  } catch (error: any) {
+    }, undefined, actionResult);
+  } catch (error) {
     if (error instanceof BokunChannelError) {
-      return NextResponse.json({
+      return json({
         success: false, updated_existing_booking: false,
         error: error.message, reason: "bokun_channel_conflict",
-      }, { status: 409 });
+      }, { status: 409 }, "bokun_channel_conflict");
     }
     if (error instanceof BokunIdentityError) {
-      return NextResponse.json({ success: false, error: error.message, reason: "bokun_identity_required" }, { status: 409 });
+      return json({ success: false, error: error.message, reason: "bokun_identity_required" }, { status: 409 }, "bokun_identity_required");
     }
-    console.error("Errore webhook prenotazioni:", error.message);
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    if (stage === "payload" && error instanceof SyntaxError) {
+      return json({ error: "JSON non valido" }, { status: 400 }, "invalid_json");
+    }
+    return json({ error: "Errore interno webhook" }, { status: 500 }, "processing_failed");
   }
 }

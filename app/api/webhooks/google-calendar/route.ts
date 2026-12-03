@@ -1,3 +1,4 @@
+import { matchesWebhookSecret, webhookDiagnostic } from "@/lib/webhook-security";
 import { extractAirbnbBookingData, inspectBookingLink, preserveAirbnbStagingLink, preserveViatorStagingLink, resolveGoogleBokunLink } from "@/lib/google-calendar-booking-link.mjs";
 import { NextRequest, NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
@@ -806,7 +807,7 @@ async function markGoogleCalendarEventCancelled(params: {
 
   if (error) {
     return NextResponse.json(
-      { ok: false, error: error.message },
+      { ok: false, error: "Salvataggio cancellazione non riuscito." },
       { status: 500 }
     );
   }
@@ -828,29 +829,33 @@ async function markGoogleCalendarEventCancelled(params: {
 }
 
 export async function POST(request: NextRequest) {
+  let stage = "authentication";
+  function json(body: unknown, init?: ResponseInit, code?: string) {
+    webhookDiagnostic("google-calendar", stage, init?.status ?? 200, { code: code ?? null });
+    return NextResponse.json(body, init);
+  }
+
+  const expectedSecret = process.env.GOOGLE_CALENDAR_WEBHOOK_SECRET;
+  if (!expectedSecret?.trim()) {
+    return json({ ok: false, error: "Webhook non configurato." }, { status: 500 }, "webhook_not_configured");
+  }
+
+  const headerSecret =
+    request.headers.get("x-webhook-secret") || request.headers.get("x-google-calendar-secret");
+  const unauthorized = () => json(
+    { ok: false, error: "Secret non valido." }, { status: 401 }, "unauthorized",
+  );
+  if (headerSecret && !matchesWebhookSecret(headerSecret, expectedSecret)) return unauthorized();
+
   try {
-    const expectedSecret = process.env.GOOGLE_CALENDAR_WEBHOOK_SECRET;
-
-    if (!expectedSecret) {
-      return NextResponse.json(
-        { ok: false, error: "GOOGLE_CALENDAR_WEBHOOK_SECRET mancante." },
-        { status: 500 }
-      );
-    }
-
+    stage = "payload";
     const payload = (await request.json()) as WebhookPayload;
-
-    const providedSecret =
-      request.headers.get("x-webhook-secret") ||
-      request.headers.get("x-google-calendar-secret") ||
-      payload.secret ||
-      "";
-
-    if (providedSecret !== expectedSecret) {
-      return NextResponse.json(
-        { ok: false, error: "Secret non valido." },
-        { status: 401 }
-      );
+    if (!headerSecret && !matchesWebhookSecret(payload?.secret, expectedSecret)) {
+      stage = "authentication";
+      return unauthorized();
+    }
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+      return json({ ok: false, error: "Payload non valido." }, { status: 400 }, "invalid_payload");
     }
 
     const gcalUid = getEventId(payload);
@@ -865,12 +870,15 @@ export async function POST(request: NextRequest) {
     const gcalHtmlLink = getGoogleCalendarHtmlLink(payload);
 
     if (!gcalUid) {
-      return NextResponse.json(
+      return json(
         { ok: false, error: "event_id mancante." },
         { status: 400 }
       );
     }
 
+    const cancelled = status === "cancelled" || status === "canceled";
+    webhookDiagnostic("google-calendar", "received", 200, { cancelled });
+    stage = "database_client";
     const supabase = getSupabaseAdmin();
     let bookingCanonical: { previous: Record<string, unknown>; current: Record<string, unknown> } | null = null;
     // Canonical identity comes only from authenticated Google fields, never from
@@ -890,22 +898,28 @@ export async function POST(request: NextRequest) {
         google_observation: googleObservation,
       });
       if ("booking_sync" in canonical && canonical.booking_sync) bookingCanonical = canonical.booking_sync;
+      // These codes come from the canonical planner, never from event text.
       if (canonical.review_reasons.length) {
-        console.warn("Google Calendar canonical sync:", canonical.action, canonical.review_reasons);
+        webhookDiagnostic("google-calendar", "canonical_review", 200, {
+          action: canonical.action, review_codes: canonical.review_reasons,
+        });
       }
     } catch (error) {
       if (error instanceof Error && error.message === "cancellation_reconciliation_unavailable") {
-        return NextResponse.json({ ok: false, error: "Revisione cancellazione non disponibile; riprovare." }, { status: 503 });
+        stage = "cancellation_reconciliation";
+        return json({ ok: false, error: "Revisione cancellazione non disponibile; riprovare." }, { status: 503 }, "cancellation_reconciliation_unavailable");
       }
-      console.error("Google Calendar canonical sync failed; staging continues.");
+      webhookDiagnostic("google-calendar", "canonical_sync", 500, { code: "canonical_sync_failed", staging_continues: true });
     }
+    stage = "staging_lookup";
     const existingByGcalUid = await getExistingStagingRowByGcalUid(
       supabase,
       gcalUid
     );
 
-    if (status === "cancelled" || status === "canceled") {
-      return await markGoogleCalendarEventCancelled({
+    if (cancelled) {
+      stage = "cancellation_staging";
+      const response = await markGoogleCalendarEventCancelled({
         supabase,
         gcalUid,
         title,
@@ -914,13 +928,15 @@ export async function POST(request: NextRequest) {
         gcalUpdatedAt,
         gcalHtmlLink,
       });
+      webhookDiagnostic("google-calendar", stage, response.status);
+      return response;
     }
 
     if (
       existingByGcalUid?.id &&
       isIncomingUpdateOlder(existingByGcalUid.gcal_updated_at, gcalUpdatedAt)
     ) {
-      return NextResponse.json({
+      return json({
         ok: true,
         skipped: true,
         action: "skipped_stale_update",
@@ -932,21 +948,21 @@ export async function POST(request: NextRequest) {
     }
 
     if (!title && !isTuscanEscapeBlock) {
-      return NextResponse.json(
+      return json(
         { ok: true, skipped: true, reason: "Titolo vuoto." },
         { status: 200 }
       );
     }
 
     if (!start.isValid) {
-      return NextResponse.json(
+      return json(
         { ok: true, skipped: true, reason: "Data evento non valida." },
         { status: 200 }
       );
     }
 
     if (start.isAllDay) {
-      return NextResponse.json(
+      return json(
         { ok: true, skipped: true, reason: "Evento tutto il giorno ignorato." },
         { status: 200 }
       );
@@ -958,7 +974,7 @@ export async function POST(request: NextRequest) {
       : parsePeople(title);
 
     if (!people) {
-      return NextResponse.json(
+      return json(
         { ok: true, skipped: true, reason: "Evento senza numero partecipanti." },
         { status: 200 }
       );
@@ -969,7 +985,7 @@ export async function POST(request: NextRequest) {
       : detectExperienceId(title);
 
     if (!experienceId && !isTuscanEscapeBlock) {
-      return NextResponse.json(
+      return json(
         { ok: true, skipped: true, reason: "Esperienza non riconosciuta." },
         { status: 200 }
       );
@@ -984,7 +1000,7 @@ export async function POST(request: NextRequest) {
       : await findChannelId({ channels, label: channelLabel });
 
     if (!channelId && !isTuscanEscapeBlock) {
-      return NextResponse.json(
+      return json(
         {
           ok: true,
           skipped: true,
@@ -1016,7 +1032,7 @@ export async function POST(request: NextRequest) {
       existing?.id &&
       isIncomingUpdateOlder(existing.gcal_updated_at, gcalUpdatedAt)
     ) {
-      return NextResponse.json({
+      return json({
         ok: true,
         skipped: true,
         action: "skipped_stale_update",
@@ -1089,14 +1105,19 @@ export async function POST(request: NextRequest) {
       linkInspection = inspectBookingLink(rowPayload, linkError ? null : linkedBooking, existing);
       if (!linkInspection.compatible) rowPayload.import_status = importStatus = "needs_review";
     }
-    if (referenceCollision) rowPayload.import_status = importStatus = "needs_review";
+    if (referenceCollision) {
+      webhookDiagnostic("google-calendar", "booking_link", 200, { code: "staging_reference_collision" });
+      rowPayload.import_status = importStatus = "needs_review";
+    }
 
+    stage = "booking_link";
     const bokunLink = await resolveGoogleBokunLink(supabase, rowPayload, 1, existing);
     if (bokunLink.applicable) {
       rowPayload.import_status = importStatus = referenceCollision ? "needs_review" : bokunLink.import_status;
       rowPayload.imported_booking_id = bokunLink.imported_booking_id;
     }
 
+    stage = existing?.id ? "staging_update" : "staging_upsert";
     if (existing?.id) {
       let stagingUpdate = supabase
         .from("google_calendar_import_staging")
@@ -1112,13 +1133,13 @@ export async function POST(request: NextRequest) {
       const { data: updatedStaging, error: updateError } = await stagingUpdate.select("id");
 
       if (updateError) {
-        return NextResponse.json(
-          { ok: false, error: updateError.message },
+        return json(
+          { ok: false, error: "Aggiornamento staging non riuscito." },
           { status: 500 }
         );
       }
       if (existing.imported_booking_id && ["Airbnb", "Viator", "Fattoria Madonna della Querce"].includes(existing.booking_source) && updatedStaging?.length !== 1) {
-        return NextResponse.json({ ok: false, error: "Staging modificato durante la verifica; rileggere prima di riprovare." }, { status: 409 });
+        return json({ ok: false, error: "Staging modificato durante la verifica; rileggere prima di riprovare." }, { status: 409 });
       }
     } else {
       const { error: upsertError } = await supabase
@@ -1128,8 +1149,8 @@ export async function POST(request: NextRequest) {
         });
 
       if (upsertError) {
-        return NextResponse.json(
-          { ok: false, error: upsertError.message },
+        return json(
+          { ok: false, error: "Salvataggio staging non riuscito." },
           { status: 500 }
         );
       }
@@ -1137,6 +1158,7 @@ export async function POST(request: NextRequest) {
 
     let bookingReconciliation: { action: string; review_reasons?: string[] } | null = null;
     if (existing?.imported_booking_id && channelId === 7 && !isTuscanEscapeBlock) {
+      stage = "booking_reconciliation";
       const reconciliation = await reconcileTuscanBooking(supabase, {
         previous: existing, incoming: rowPayload, canonical: bookingCanonical,
         rateForAttendance: (attendance: { effective_total_guests: number; excluded_staff: number; attendance_quality: string }) =>
@@ -1146,6 +1168,9 @@ export async function POST(request: NextRequest) {
       });
       bookingReconciliation = { action: reconciliation.action,
         review_reasons: "review_reasons" in reconciliation ? reconciliation.review_reasons : [] };
+      webhookDiagnostic("google-calendar", stage, 200, {
+        action: bookingReconciliation.action, review_codes: bookingReconciliation.review_reasons ?? [],
+      });
       // The RPC atomically marks staging imported on success. Otherwise the
       // existing link remains available for review; never insert a second booking.
       if (["updated", "unchanged"].includes(bookingReconciliation.action)) importStatus = "imported";
@@ -1159,7 +1184,8 @@ export async function POST(request: NextRequest) {
     revalidatePath("/prenotazioni");
     revalidatePath("/");
 
-    return NextResponse.json({
+    stage = existing?.id ? "updated_staging" : "upserted_staging";
+    return json({
       ok: true,
       action: existing?.id ? "updated_staging" : "upserted_staging",
       import_status: importStatus,
@@ -1179,13 +1205,10 @@ export async function POST(request: NextRequest) {
       gcal_updated_at: gcalUpdatedAt,
       gcal_html_link: gcalHtmlLink,
     });
-  } catch (error: any) {
-    return NextResponse.json(
-      {
-        ok: false,
-        error: error?.message || "Errore sconosciuto.",
-      },
-      { status: 500 }
-    );
+  } catch (error) {
+    if (stage === "payload" && error instanceof SyntaxError) {
+      return json({ ok: false, error: "JSON non valido." }, { status: 400 }, "invalid_json");
+    }
+    return json({ ok: false, error: "Errore interno webhook." }, { status: 500 }, "processing_failed");
   }
 }

@@ -350,10 +350,7 @@ export async function reconcilePayments(
     });
 
   if (importLogError) {
-    console.error(
-      "Errore salvataggio storico riconciliazione:",
-      importLogError.message
-    );
+    console.error({ event: "reconciliation_history_write_failed" });
   }
 
   return result;

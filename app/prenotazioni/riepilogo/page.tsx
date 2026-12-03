@@ -218,7 +218,7 @@ export default async function RiepilogoPrenotazioniPage({
     .in("id", ids);
 
   if (error) {
-    console.error("Errore caricamento riepilogo:", error.message);
+    console.error({ event: "booking_summary_read_failed" });
   }
 
   const bookings = (data || []).sort((a, b) => {

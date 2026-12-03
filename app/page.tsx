@@ -593,14 +593,14 @@ export default async function Home({ searchParams }: PageProps) {
   const { data: bookings, error } = await loadAllDashboardBookings();
 
   if (error) {
-    console.error("Errore caricamento prenotazioni:", error.message);
+    console.error({ event: "dashboard_bookings_read_failed" });
   }
 
   const { data: canonicalPresenceData, error: canonicalPresenceError } =
     await loadCanonicalAnnualPresence();
 
   if (canonicalPresenceError) {
-    console.error("Errore caricamento presenze Google Calendar:", canonicalPresenceError.message);
+    console.error({ event: "dashboard_calendar_presence_read_failed" });
   }
 
   const { data: businessUnitsData, error: businessUnitsError } =
@@ -610,10 +610,7 @@ export default async function Home({ searchParams }: PageProps) {
       .order("id", { ascending: true });
 
   if (businessUnitsError) {
-    console.error(
-      "Errore caricamento contabilità:",
-      businessUnitsError.message
-    );
+    console.error({ event: "dashboard_business_units_read_failed" });
   }
 
   const businessUnitNameById = new Map<number, string>();
@@ -652,10 +649,7 @@ export default async function Home({ searchParams }: PageProps) {
   }
 
   if (googleCalendarImportError) {
-    console.error(
-      "Errore caricamento import Google Calendar:",
-      googleCalendarImportError.message
-    );
+    console.error({ event: "dashboard_calendar_staging_read_failed" });
   }
 
   const allBookings = bookings || [];

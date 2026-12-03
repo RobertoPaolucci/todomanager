@@ -1,3 +1,4 @@
+import * as crypto from "node:crypto";
 import * as bookingLink from "../lib/google-calendar-booking-link.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -19,7 +20,7 @@ const payload = (extra = {}) => ({ event_id: plain, title: "2 pranzo", status: "
 const clone = value => JSON.parse(JSON.stringify(value));
 
 // Exercise the real route, normalizer and writer without network or credentials.
-function harness() {
+function harness(secret = "test-secret") {
   const tables = {
     google_calendar_events: [], google_calendar_event_aliases: [], google_calendar_import_staging: [],
     channels: [{ id: 1, name: "Fattoria Madonna della Querce", type: null }],
@@ -93,10 +94,13 @@ function harness() {
     }).outputText;
     vm.runInNewContext(code, {
       module: mod, exports: mod.exports, Date, Error,
-      console: { warn: (...args) => logs.push(args), error: (...args) => logs.push(args) },
-      process: { env: { GOOGLE_CALENDAR_WEBHOOK_SECRET: "test-secret",
+      console: { info: (...args) => logs.push(args), warn: (...args) => logs.push(args), error: (...args) => logs.push(args) },
+      process: { env: { GOOGLE_CALENDAR_WEBHOOK_SECRET: secret,
         NEXT_PUBLIC_SUPABASE_URL: "test", SUPABASE_SERVICE_ROLE_KEY: "test" } },
       require(name) {
+        if (name === "server-only") return {};
+        if (name === "node:crypto") return crypto;
+        if (name === "@/lib/webhook-security") return load("lib/webhook-security.ts");
         if (name === "@/lib/google-calendar-booking-link.mjs") return bookingLink;
         if (name === "next/server") return { NextResponse: { json: Response.json } };
         if (name === "next/cache") return { revalidatePath() {} };
@@ -115,8 +119,8 @@ function harness() {
   return { db, tables, writes, logs,
     canonical: () => tables.google_calendar_events[0],
     canonicalWrites: () => writes.filter(write => write.table === "google_calendar_events"),
-    send: (body, secret = "test-secret") => route.POST(new Request("http://local.test/webhook", {
-      method: "POST", headers: { "content-type": "application/json", "x-webhook-secret": secret },
+    send: (body, credential = "test-secret", header = "x-webhook-secret") => route.POST(new Request("http://local.test/webhook", {
+      method: "POST", headers: { "content-type": "application/json", ...(header ? { [header]: credential } : {}) },
       body: JSON.stringify(body),
     })),
   };
@@ -297,7 +301,7 @@ test("missing/invalid status or updated never writes canonical, while staging co
   assert.equal((await h.send(payload())).status, 200);
   assert.equal(h.canonicalWrites().length, 0);
   assert.equal(h.tables.google_calendar_import_staging.length, 1);
-  assert.ok(JSON.stringify(h.logs).includes("canonical sync failed"));
+  assert.ok(JSON.stringify(h.logs).includes("canonical_sync_failed"));
 });
 
 test("manual-review protects fields even when approved concurrently with the live update", async () => {
@@ -488,4 +492,42 @@ test("concurrent approval defeats canonical CAS; replan preserves append-only au
   assert.equal(h.canonical().cancellation_reconciliation_history.length, 2);
   assert.equal(h.canonicalWrites().length, 2);
   assert.ok(h.canonicalWrites().every(write => !("cancellation_reconciliation_history" in write.values)));
+});
+
+test("Calendar Make authentication preserves header precedence and the legacy JSON field", async () => {
+  for (const header of ["x-webhook-secret", "x-google-calendar-secret", null]) {
+    const h = harness();
+    const response = await h.send(payload(header ? {} : { secret: "test-secret" }), "test-secret", header);
+    assert.equal(response.status, 200);
+    assert.ok(h.writes.length);
+    assert.doesNotMatch(await response.text(), /test-secret/);
+  }
+
+  for (const [configuredSecret, credential, header, extra, status] of [
+    ["test-secret", "incorrect-credential", "x-webhook-secret", { secret: "test-secret" }, 401],
+    ["test-secret", "", null, {}, 401],
+    ["test-secret", "", null, { secret: 123 }, 401],
+    ["", "test-secret", "x-webhook-secret", {}, 500],
+    [null, "test-secret", "x-webhook-secret", {}, 500],
+  ]) {
+    const h = harness(configuredSecret);
+    const response = await h.send(payload(extra), credential, header);
+    assert.equal(response.status, status);
+    assert.equal(h.writes.length, 0);
+    assert.doesNotMatch(JSON.stringify([await response.text(), h.logs]), /test-secret|incorrect-credential|GOOGLE_CALENDAR_WEBHOOK_SECRET/);
+  }
+});
+
+test("Calendar diagnostics omit event contents, identifiers from Make and raw database errors", async () => {
+  const h = harness();
+  const title = "2 pranzo Private Calendar Customer";
+  const description = "Private Calendar description calendar@example.test +390550012345";
+  h.db.readError = { message: description, details: title };
+  const response = await h.send(payload({ title, description, secret: "test-secret" }), "", null);
+  assert.equal(response.status, 200);
+  assert.ok(h.writes.length);
+  const logs = JSON.stringify(h.logs);
+  assert.match(logs, /canonical_sync_failed/);
+  assert.match(logs, /upserted_staging/);
+  for (const value of [title, description, plain, "test-secret"]) assert.ok(!logs.includes(value));
 });

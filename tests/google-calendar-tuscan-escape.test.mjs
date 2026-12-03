@@ -1,3 +1,4 @@
+import * as crypto from "node:crypto";
 import { loadServerActionAuth } from './helpers/server-action-auth-harness.mjs';
 import * as bookingLink from "../lib/google-calendar-booking-link.mjs";
 import test from 'node:test';
@@ -50,8 +51,12 @@ function harness(existing = null, { standardPrices = false, bookings = [], chann
     }).outputText;
     vm.runInNewContext(code, {
       module: mod, exports: mod.exports, Date, URLSearchParams,
+      console: { info() {}, warn() {}, error() {} },
       process: { env: { GOOGLE_CALENDAR_WEBHOOK_SECRET: 'test', NEXT_PUBLIC_SUPABASE_URL: 'test', SUPABASE_SERVICE_ROLE_KEY: 'test' } },
       require(name) {
+        if (name === "server-only") return {};
+        if (name === "node:crypto") return crypto;
+        if (name === "@/lib/webhook-security") return load("lib/webhook-security.ts");
         if (name === '@/lib/google-calendar-booking-link.mjs') return bookingLink;
         if (name === 'next/server') return { NextResponse: { json: Response.json } };
         if (name === 'next/cache') return { revalidatePath() {} };

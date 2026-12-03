@@ -118,28 +118,19 @@ export default async function DettaglioPagamentiFornitorePage({
   }
 
   if (bookingsRes.error) {
-    console.error("Errore caricamento bookings:", bookingsRes.error.message);
+    console.error({ event: "supplier_bookings_read_failed" });
   }
 
   if (paymentsRes.error) {
-    console.error(
-      "Errore caricamento supplier_payments:",
-      paymentsRes.error.message
-    );
+    console.error({ event: "supplier_payments_read_failed" });
   }
 
   if (internalRulesRes.error) {
-    console.error(
-      "Errore caricamento regole fornitori interni:",
-      internalRulesRes.error.message
-    );
+    console.error({ event: "supplier_rules_read_failed" });
   }
 
   if (businessUnitsRes.error) {
-    console.error(
-      "Errore caricamento business units:",
-      businessUnitsRes.error.message
-    );
+    console.error({ event: "supplier_business_units_read_failed" });
   }
 
   const supplier = supplierRes.data;

@@ -162,25 +162,19 @@ export async function GET(request: Request) {
   ]);
 
   if (bookingsResult.error) {
-    console.error(
-      "Errore bookings availability:",
-      bookingsResult.error
-    );
+    console.error({ event: "cognanello_bookings_read_failed", status: 500 });
 
     return NextResponse.json(
-      { error: bookingsResult.error.message },
+      { error: "Errore interno" },
       { status: 500 }
     );
   }
 
   if (availabilityResult.error) {
-    console.error(
-      "Errore horseback_availability:",
-      availabilityResult.error
-    );
+    console.error({ event: "cognanello_availability_read_failed", status: 500 });
 
     return NextResponse.json(
-      { error: availabilityResult.error.message },
+      { error: "Errore interno" },
       { status: 500 }
     );
   }
@@ -260,7 +254,7 @@ export async function POST(request: Request) {
 
     if (currentError) {
       return NextResponse.json(
-        { error: currentError.message },
+        { error: "Errore interno" },
         { status: 500 }
       );
     }
@@ -310,7 +304,7 @@ export async function POST(request: Request) {
 
     if (updateError) {
       return NextResponse.json(
-        { error: updateError.message },
+        { error: "Errore interno" },
         { status: 500 }
       );
     }
@@ -327,13 +321,10 @@ export async function POST(request: Request) {
       });
 
     if (historyError) {
-      console.error(
-        "Errore storico disponibilità:",
-        historyError
-      );
+      console.error({ event: "cognanello_availability_history_write_failed", status: 500 });
 
       return NextResponse.json(
-        { error: historyError.message },
+        { error: "Errore interno" },
         { status: 500 }
       );
     }
@@ -345,8 +336,8 @@ export async function POST(request: Request) {
       success: true,
       availability: updated,
     });
-  } catch (error) {
-    console.error("Errore availability POST:", error);
+  } catch {
+    console.error({ event: "cognanello_availability_update_failed", status: 500 });
 
     return NextResponse.json(
       { error: "Errore interno" },

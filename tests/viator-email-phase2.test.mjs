@@ -133,6 +133,7 @@ function harness(pg, flag = "true") {
     const require = name => {
       if (name === "node:crypto") return crypto;
       if (name === "server-only") return {};
+      if (name === "@/lib/webhook-security") return load("lib/webhook-security.ts");
       if (name === "@/lib/supabase-server") return { supabaseServer: db };
       if (name.startsWith("@/lib/viator-email-")) return load(`${name.replace("@/", "")}.ts`);
       if (name.startsWith("./viator-email-")) return load(resolve(dirname(file), `${name}.ts`));
@@ -141,6 +142,7 @@ function harness(pg, flag = "true") {
     vm.runInNewContext(ts.transpileModule(readFileSync(file, "utf8"), {
       compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 }, fileName: file,
     }).outputText, { module: loadedModule, exports: loadedModule.exports, require, Response, Request, Buffer, Date, Set, Map, Error,
+      console: { info() {}, warn() {}, error() {} },
       process: { env: { VIATOR_EMAIL_WEBHOOK_SECRET: "local-test", VIATOR_EMAIL_PROCESS_BOOKINGS: flag } } });
     cache.set(file, loadedModule.exports);
     return loadedModule.exports;

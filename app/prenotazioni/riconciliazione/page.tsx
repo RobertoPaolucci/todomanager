@@ -668,8 +668,8 @@ export default function ReconcilePage() {
         setReferenceStartDate(referencePeriod.startDate || "");
         setReferenceEndDate(referencePeriod.endDate || "");
         setExtractedItems(finalItems);
-      } catch (err) {
-        console.error(err);
+      } catch {
+        console.error({ event: "reconciliation_file_parse_failed" });
         setError("Errore nella lettura del file. Verifica che non sia corrotto.");
       }
     };

@@ -32,7 +32,7 @@ export default async function ReportPage({ searchParams }: PageProps) {
     .eq("is_cancelled", false);
 
   if (error) {
-    console.error("Errore caricamento dati report:", error.message);
+    console.error({ event: "report_bookings_read_failed" });
   }
 
   const validBookings = bookings || [];

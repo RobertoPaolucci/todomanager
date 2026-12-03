@@ -101,18 +101,15 @@ export default async function PagamentiPage() {
   ]);
 
   if (suppliersRes.error) {
-    console.error("Errore caricamento fornitori:", suppliersRes.error.message);
+    console.error({ event: "payment_suppliers_read_failed" });
   }
 
   if (bookingsRes.error) {
-    console.error("Errore caricamento bookings:", bookingsRes.error.message);
+    console.error({ event: "payment_bookings_read_failed" });
   }
 
   if (internalRulesRes.error) {
-    console.error(
-      "Errore caricamento regole fornitori interni:",
-      internalRulesRes.error.message
-    );
+    console.error({ event: "payment_supplier_rules_read_failed" });
   }
 
   const suppliers = suppliersRes.data || [];

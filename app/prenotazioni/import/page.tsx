@@ -74,8 +74,8 @@ export default function ImportPage() {
         const titles = Array.from(new Set(rows.map((r: any) => r[titleColumn]).filter(Boolean)));
         setFileData(rows);
         setUniqueTitles(titles as string[]);
-      } catch (err) {
-        console.error(err);
+      } catch {
+        console.error({ event: "booking_import_file_parse_failed" });
         setError("Errore critico durante la lettura del file Excel/CSV.");
       }
     };
