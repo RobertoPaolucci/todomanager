@@ -183,6 +183,7 @@ function getEffectiveSupplierPaid(input: {
 
 async function insertSupplierPaymentMovement(params: {
   supplier_id: number;
+  business_unit_id: number;
   amount: number;
   payment_date: string;
   payment_method: string;
@@ -190,12 +191,15 @@ async function insertSupplierPaymentMovement(params: {
 }, onError: () => void) {
   const roundedAmount = round2(params.amount);
 
-  if (!params.supplier_id || Math.abs(roundedAmount) < 0.01) {
+  if (Math.abs(roundedAmount) < 0.01) return;
+  if (!isPaymentScopeId(params.supplier_id) || !isPaymentScopeId(params.business_unit_id)) {
+    onError();
     return;
   }
 
   const { error } = await supabaseServer.from("supplier_payments").insert({
     supplier_id: params.supplier_id,
+    business_unit_id: params.business_unit_id,
     amount: roundedAmount,
     payment_date: params.payment_date,
     payment_method: params.payment_method || "Bonifico Bancario",
@@ -207,12 +211,18 @@ async function insertSupplierPaymentMovement(params: {
   }
 }
 
+function isPaymentScopeId(id: number) {
+  return Number.isSafeInteger(id) && id > 0;
+}
+
 async function syncSupplierPaymentsFromBookingChange(params: {
   bookingId: number;
   bookingReference: string | null;
   customerName: string | null;
   oldSupplierId: number;
   newSupplierId: number;
+  oldBusinessUnitId: number;
+  newBusinessUnitId: number;
   oldPaidAmount: number;
   newPaidAmount: number;
   paymentDate: string;
@@ -223,6 +233,11 @@ async function syncSupplierPaymentsFromBookingChange(params: {
   const label = `prenotazione #${params.bookingId}${refPart}${namePart}`;
 
   if (params.oldSupplierId === params.newSupplierId) {
+    // A delta cannot move a previously paid balance between business units.
+    if (params.oldPaidAmount > 0 && params.oldBusinessUnitId !== params.newBusinessUnitId) {
+      onError();
+      return;
+    }
     const delta = round2(params.newPaidAmount - params.oldPaidAmount);
 
     if (Math.abs(delta) < 0.01) return;
@@ -234,6 +249,7 @@ async function syncSupplierPaymentsFromBookingChange(params: {
 
     await insertSupplierPaymentMovement({
       supplier_id: params.newSupplierId,
+      business_unit_id: params.newBusinessUnitId,
       amount: delta,
       payment_date: params.paymentDate,
       payment_method: params.paymentMethod,
@@ -243,9 +259,16 @@ async function syncSupplierPaymentsFromBookingChange(params: {
     return;
   }
 
-  if (params.oldSupplierId && params.oldPaidAmount > 0) {
+  if ((params.oldPaidAmount > 0 && (!isPaymentScopeId(params.oldSupplierId) || !isPaymentScopeId(params.oldBusinessUnitId)))
+    || (params.newPaidAmount > 0 && (!isPaymentScopeId(params.newSupplierId) || !isPaymentScopeId(params.newBusinessUnitId)))) {
+    onError();
+    return;
+  }
+
+  if (params.oldPaidAmount > 0) {
     await insertSupplierPaymentMovement({
       supplier_id: params.oldSupplierId,
+      business_unit_id: params.oldBusinessUnitId,
       amount: -round2(params.oldPaidAmount),
       payment_date: params.paymentDate,
       payment_method: params.paymentMethod,
@@ -253,9 +276,10 @@ async function syncSupplierPaymentsFromBookingChange(params: {
     }, onError);
   }
 
-  if (params.newSupplierId && params.newPaidAmount > 0) {
+  if (params.newPaidAmount > 0) {
     await insertSupplierPaymentMovement({
       supplier_id: params.newSupplierId,
+      business_unit_id: params.newBusinessUnitId,
       amount: round2(params.newPaidAmount),
       payment_date: params.paymentDate,
       payment_method: params.paymentMethod,
@@ -485,7 +509,7 @@ export async function createBooking(formData: FormData) {
   const shouldAutoGenerateBookingReference =
     isAutoReferenceChannel(channel) && !manual_booking_reference;
 
-  let insertedBooking: { id: number; booking_reference?: string | null } | null =
+  let insertedBooking: { id: number; booking_reference: string | null; business_unit_id: number | null; supplier_id: number | null } | null =
     null;
   let insertError: { code?: string } | null = null;
   let savedBookingReference: string | null = null;
@@ -541,7 +565,7 @@ export async function createBooking(formData: FormData) {
         notes: notes || null,
         is_cancelled: false,
       })
-      .select("id, booking_reference")
+      .select("id, booking_reference, business_unit_id, supplier_id")
       .single();
 
     if (!error) {
@@ -582,9 +606,13 @@ export async function createBooking(formData: FormData) {
     total_supplier_cost,
   });
 
-  if (insertedBooking.id && experience.supplier_id && initialPaidAmount > 0) {
+  if (initialPaidAmount > 0 && (insertedBooking.business_unit_id !== business_unit_id ||
+    insertedBooking.supplier_id !== experience.supplier_id)) {
+    save.postWriteFailure();
+  } else if (initialPaidAmount > 0) {
     await insertSupplierPaymentMovement({
-      supplier_id: Number(experience.supplier_id),
+      supplier_id: Number(insertedBooking.supplier_id),
+      business_unit_id: Number(insertedBooking.business_unit_id),
       amount: initialPaidAmount,
       payment_date: getTodayDate(),
       payment_method: supplier_payment_method,
@@ -669,7 +697,7 @@ export async function updateBooking(formData: FormData) {
     await supabaseServer
       .from("bookings")
       .select(
-        "id, supplier_id, booking_reference, customer_name, total_supplier_cost, customer_payment_status, supplier_payment_status, supplier_amount_paid, is_cancelled, experience_id, channel_id, agreed_unit_price, adults, children, your_unit_price, public_unit_price, supplier_unit_cost, total_to_you, total_customer, total_amount, margin_total, total_to_you_source, price_tier_snapshot"
+        "id, business_unit_id, supplier_id, booking_reference, customer_name, total_supplier_cost, customer_payment_status, supplier_payment_status, supplier_amount_paid, is_cancelled, experience_id, channel_id, agreed_unit_price, adults, children, your_unit_price, public_unit_price, supplier_unit_cost, total_to_you, total_customer, total_amount, margin_total, total_to_you_source, price_tier_snapshot"
       )
       .eq("id", id)
       .single();
@@ -943,12 +971,22 @@ export async function updateBooking(formData: FormData) {
   updateQuery = currentBooking.agreed_unit_price == null
     ? updateQuery.is("agreed_unit_price", null)
     : updateQuery.eq("agreed_unit_price", currentBooking.agreed_unit_price);
+  if (paymentEditRequested) {
+    updateQuery = currentBooking.business_unit_id == null
+      ? updateQuery.is("business_unit_id", null)
+      : updateQuery.eq("business_unit_id", currentBooking.business_unit_id);
+    updateQuery = currentBooking.supplier_id == null
+      ? updateQuery.is("supplier_id", null)
+      : updateQuery.eq("supplier_id", currentBooking.supplier_id);
+  }
   save.mark("database_write");
-  const { data: updated, error } = await updateQuery.select("id");
+  const { data: updated, error } = await updateQuery.select("id, business_unit_id, supplier_id");
   // An explicit empty result proves no row matched. A missing/malformed response
   // must not be confused with that conflict after a potentially committed write.
   if (!error && Array.isArray(updated) && updated.length === 0) {
-    return save.conflict("Il prezzo concordato è cambiato durante il salvataggio. Ricarica la prenotazione prima di riprovare.");
+    return save.conflict(paymentEditRequested
+      ? "La prenotazione è cambiata durante il salvataggio. Ricaricala prima di riprovare."
+      : "Il prezzo concordato è cambiato durante il salvataggio. Ricarica la prenotazione prima di riprovare.");
   }
 
   if (error) {
@@ -963,13 +1001,18 @@ export async function updateBooking(formData: FormData) {
 
   save.confirmed(id);
   save.mark("post_write");
-  if (paymentEditRequested) await syncSupplierPaymentsFromBookingChange({
+  if (paymentEditRequested && (updated[0].business_unit_id !== business_unit_id ||
+    updated[0].supplier_id !== experience.supplier_id)) {
+    save.postWriteFailure();
+  } else if (paymentEditRequested) await syncSupplierPaymentsFromBookingChange({
     bookingId: id,
     bookingReference:
       finalBookingReference ?? currentBooking.booking_reference ?? null,
     customerName: customer_name || currentBooking.customer_name || null,
     oldSupplierId,
     newSupplierId,
+    oldBusinessUnitId: Number(currentBooking.business_unit_id),
+    newBusinessUnitId: Number(updated[0].business_unit_id),
     oldPaidAmount,
     newPaidAmount,
     paymentDate: getTodayDate(),

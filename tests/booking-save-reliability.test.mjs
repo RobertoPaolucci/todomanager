@@ -199,6 +199,104 @@ test('successful supplier change still attempts both existing movements if the f
   assert.equal(h.tables.supplier_payments.at(-1).supplier_id, 4);
 });
 
+const paymentMovements = h => h.writes.filter(write => write.table === 'supplier_payments')
+  .map(({ payload: { business_unit_id, supplier_id, amount } }) => [business_unit_id, supplier_id, amount]);
+
+for (const unit of [1, 2]) {
+  test(`BU ${unit}: creation uses the saved booking scope and ignores submitted scope IDs`, async () => {
+    const h = pricingHarness();
+    h.experience.business_unit_id = unit;
+    const result = await h.save({
+      business_unit_id: 3 - unit, supplier_id: 99, supplier_amount_paid: 80,
+    }, true);
+    assert.equal(result.saved, true);
+    assert.deepEqual(paymentMovements(h), [[unit, 3, 80]]);
+  });
+
+  test(`BU ${unit}: changing or repeating a paid amount records only the existing delta`, async () => {
+    const h = pricingHarness();
+    h.booking.business_unit_id = h.experience.business_unit_id = unit;
+    assert.equal((await h.save({ supplier_amount_paid: 150 })).saved, true);
+    assert.equal((await h.save({ supplier_amount_paid: 150 })).saved, true);
+    assert.equal((await h.save({ supplier_amount_paid: 90 })).saved, true);
+    assert.deepEqual(paymentMovements(h), [[unit, 3, 27], [unit, 3, -60]]);
+  });
+
+  test(`BU ${unit}: supplier change reverses and rebooks within the same unit`, async () => {
+    const h = pricingHarness();
+    h.booking.business_unit_id = h.experience.business_unit_id = unit;
+    h.experience.supplier_id = 4;
+    assert.equal((await h.save({ supplier_amount_paid: 100 })).saved, true);
+    assert.deepEqual(paymentMovements(h), [[unit, 3, -123], [unit, 4, 100]]);
+  });
+}
+
+test('changing supplier and business unit uses the original scope for the reversal', async () => {
+  const h = pricingHarness();
+  h.experience.business_unit_id = 2;
+  h.experience.supplier_id = 4;
+  assert.equal((await h.save({ supplier_amount_paid: 100 })).saved, true);
+  assert.deepEqual(paymentMovements(h), [[1, 3, -123], [2, 4, 100]]);
+});
+
+test('creation with a missing experience unit is rejected before recording a movement', async () => {
+  const h = pricingHarness();
+  h.experience.business_unit_id = null;
+  const result = await h.save({ supplier_amount_paid: 80 }, true);
+  assert.equal(result.code, 'VALIDATION');
+  assert.deepEqual(h.writes, []);
+});
+
+test('creation with a missing supplier reports the saved booking without a movement', async () => {
+  const h = pricingHarness();
+  h.experience.supplier_id = null;
+  const result = await h.save({ supplier_amount_paid: 80 }, true);
+  assert.equal(result.code, 'SAVED_WITH_WARNING');
+  assert.deepEqual(paymentMovements(h), []);
+});
+
+for (const field of ['business_unit_id', 'supplier_id']) {
+  test(`supplier change with missing previous ${field} emits neither movement`, async () => {
+    const h = pricingHarness();
+    h.booking[field] = null;
+    h.experience.supplier_id = 4;
+    const result = await h.save({ supplier_amount_paid: 100 });
+    assert.equal(result.code, 'SAVED_WITH_WARNING');
+    assert.deepEqual(paymentMovements(h), []);
+  });
+
+  for (const create of [false, true]) {
+    test(`${create ? 'create' : 'update'}: inconsistent confirmed ${field} emits no movement`, async () => {
+      const h = pricingHarness({ queryFault(query) {
+        if (bookingWrite(query) && query.phase === 'after') {
+          const row = { id: create ? 2011 : 2010, business_unit_id: 1, supplier_id: 3, [field]: 99 };
+          return { data: create ? row : [row], error: null };
+        }
+      } });
+      const result = await h.save({ supplier_amount_paid: 100 }, create);
+      assert.equal(result.code, 'SAVED_WITH_WARNING');
+      assert.deepEqual(paymentMovements(h), []);
+    });
+  }
+}
+
+test('a concurrent change to the original payment scope rejects the stale write', async () => {
+  const h = pricingHarness();
+  h.beforeUpdate(() => { h.booking.business_unit_id = 2; });
+  const result = await h.save({ supplier_amount_paid: 100 });
+  assert.equal(result.code, 'SAVE_FAILED');
+  assert.equal(h.booking.supplier_amount_paid, 123);
+  assert.deepEqual(paymentMovements(h), []);
+});
+
+test('same supplier in another business unit never absorbs a previously paid balance as a delta', async () => {
+  const h = pricingHarness();
+  h.experience.business_unit_id = 2;
+  const result = await h.save({ supplier_amount_paid: 100 });
+  assert.equal(result.code, 'SAVED_WITH_WARNING');
+  assert.deepEqual(paymentMovements(h), []);
+});
+
 test('returnTo accepts only exact supported internal destinations and keeps filter queries', async () => {
   const h = pricingHarness();
   const { safeBookingReturnTo } = h.load('lib/booking-save-result.ts');
