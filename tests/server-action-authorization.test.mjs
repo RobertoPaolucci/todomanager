@@ -17,6 +17,7 @@ const inventory = {
   'app/esperienze/[id]/prezzi/actions.ts': ['saveExperienceChannelPrices'],
   'app/fatturazione-fmdq/actions.ts': ['saveFmdqInvoice'],
   'app/pagamenti/actions.ts': ['addSupplierPayment', 'bulkMarkSupplierPaymentsPaid'],
+  'app/pagamenti/recovery.ts': ['recoverSupplierPayment'],
   'app/disponibilita-cavalli/actions.ts': ['confirmCognanelloAvailability'],
   'app/prenotazioni/import/actions.ts': ['getCloudData', 'saveMappingToCloud', 'clearLogsFromCloud', 'importBokunBookings'],
   'app/prenotazioni/riconciliazione/actions.ts': ['getReconciledPaymentsHistory', 'getPaymentReconciliationImportHistory', 'reconcilePayments'],
@@ -29,6 +30,7 @@ const user = { id: 'verified-operator', role: 'authenticated', is_anonymous: fal
 const { webcrypto } = nodeCrypto;
 
 function argsFor(name) {
+  if (name === 'recoverSupplierPayment') return [nodeCrypto.randomUUID()];
   if (name.startsWith('acknowledge')) return [1, version];
   if (name === 'saveMappingToCloud') return ['Tour', 1];
   if (name === 'importBokunBookings') return [[], {}];
@@ -63,7 +65,7 @@ function actionHarness(options = {}) {
     },
     ...(options.env ? { env: options.env } : {}),
   });
-  const db = new Proxy({}, { get(_target, key) {
+  const db = options.db ?? new Proxy({}, { get(_target, key) {
     // Even reads and access to service-role Auth are forbidden before validation.
     events.push(`service:${String(key)}`);
     return () => { throw Error('DB_BOUNDARY'); };
@@ -96,6 +98,40 @@ function actionHarness(options = {}) {
   }
   return { load, events, setToken(value) { token = value; } };
 }
+
+test('receipt recovery is read-only, scoped to the verified operator, and independent of the current form', async () => {
+  const id = nodeCrypto.randomUUID();
+  let result;
+  let reads = 0;
+  const filters = [];
+  const db = {
+    from(table) {
+      assert.equal(table, 'supplier_payment_operations');
+      return this;
+    },
+    select() { return this; },
+    eq(field, value) { filters.push([field, value]); return this; },
+    async maybeSingle() {
+      reads++;
+      assert.deepEqual(filters.splice(0), [['id', id], ['actor_id', user.id]]);
+      return { data: result ? { result } : null };
+    },
+  };
+  const { recoverSupplierPayment: recover } = actionHarness({ db }).load('app/pagamenti/recovery.ts');
+  assert.equal((await recover('invalid')).error, 'Identificativo operazione non valido.');
+  assert.equal(reads, 0);
+  assert.equal((await recover(id)).missing, true);
+  result = { id: 21, booking_reference: 'DIR-000021' };
+  assert.equal((await recover(id)).bookingId, 21);
+  result = { saved: true };
+  assert.equal((await recover(id)).saved, true);
+  result = { paid: [21], failures: [{ id: 22, reason: 'Rejected' }], movements: [{ id: 1, booking_id: 21 }] };
+  const bulk = await recover(id);
+  assert.deepEqual(bulk.paid, [21]);
+  assert.deepEqual(bulk.failures, result.failures);
+  assert.equal('movements' in bulk, false);
+  assert.equal(reads, 4);
+});
 
 const denied = [
   ['missing cookie', { token: null }, 'AUTH_REQUIRED'],
@@ -147,7 +183,7 @@ for (const [file, names] of Object.entries(inventory)) {
 }
 
 test('security inventory covers every exported Server Action and rejects unreviewed inline actions', () => {
-  assert.equal(Object.values(inventory).flat().length, 33);
+  assert.equal(Object.values(inventory).flat().length, 34);
   const found = {};
   function walk(dir) {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -166,7 +202,7 @@ test('security inventory covers every exported Server Action and rejects unrevie
   assert.deepEqual(found, inventory);
 });
 
-test('booking fetch-action proxy handoff preserves auth errors; all 33 Actions still deny forged requests', async () => {
+test('booking fetch-action proxy handoff preserves auth errors; all Actions still deny forged requests', async () => {
   const mod = { exports: {} };
   const source = ts.transpileModule(readFileSync('proxy.ts', 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },

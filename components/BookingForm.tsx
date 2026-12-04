@@ -3,7 +3,8 @@
 import { useMemo, useState, useEffect, useRef, startTransition, type FormEvent } from "react";
 import { isRedirectError } from "next/dist/client/components/redirect-error";
 import { bookingSaveCorrelationId, safeBookingReturnTo, uncertainSaveMessage, type BookingSaveFailure } from "@/lib/booking-save-result";
-import { beginSupplierPaymentIntent } from "@/lib/supplier-payment-intent";
+import { beginSupplierPaymentIntent, supplierPaymentIntentChanged } from "@/lib/supplier-payment-intent";
+import SupplierPaymentRecovery from "@/components/SupplierPaymentRecovery";
 import { createBooking, updateBooking } from "@/app/prenotazioni/actions";
 import { resolveParticipantPrice, type TierPricingRule, applyBookingAgreement, parseAgreedUnitPrice, assertFmdqAgreementRates, isDirectFmdqAgreementContext, roundBookingMoney } from "@/lib/booking-pricing";
 
@@ -116,6 +117,7 @@ export default function BookingForm({
   viewOnly = false,
   returnTo = "/prenotazioni",
 }: BookingFormProps) {
+  const operationScope = isEditing ? `booking-update:${initialData.id}` : "booking-create";
   const [channelId, setChannelId] = useState(
     initialData?.channel_id ? String(initialData.channel_id) : ""
   );
@@ -379,7 +381,7 @@ export default function BookingForm({
     startTransition(async () => {
       let navigating = false;
       let correlationId = "";
-      let completeOperation: (() => void) | undefined;
+      let completeOperation: ((rejected?: boolean) => void) | undefined;
       const showFailure = (failure: BookingSaveFailure) => {
         verificationRequired.current = failure.outcome !== "not_saved";
         setRequiresVerification(verificationRequired.current);
@@ -390,10 +392,12 @@ export default function BookingForm({
       try {
         correlationId = bookingSaveCorrelationId(null);
         formData.set("save_correlation_id", correlationId);
-        completeOperation = await beginSupplierPaymentIntent(formData, isEditing ? "booking-update" : "booking-create");
+        completeOperation = await beginSupplierPaymentIntent(formData, operationScope);
         const action = isEditing ? updateBooking : createBooking;
         const result = await action(formData);
-        if (result?.outcome === "saved") completeOperation();
+        if (result?.outcome === "saved" || result?.outcome === "not_saved") {
+          completeOperation(result.outcome === "not_saved");
+        }
         // A missing/unusable response does not prove that the write failed.
         showFailure(result?.error ? result : {
           code: "SAVE_UNCERTAIN", outcome: "uncertain", error: uncertainSaveMessage, correlationId,
@@ -404,7 +408,12 @@ export default function BookingForm({
           completeOperation?.();
           throw error; // Let the Next.js redirect boundary handle navigation.
         }
-        showFailure({ code: "SAVE_UNCERTAIN", outcome: "uncertain", error: uncertainSaveMessage, correlationId });
+        if (error instanceof Error && error.message === supplierPaymentIntentChanged) {
+          setErrorMessage(error.message);
+          window.scrollTo({ top: 0, behavior: "smooth" });
+        } else {
+          showFailure({ code: "SAVE_UNCERTAIN", outcome: "uncertain", error: uncertainSaveMessage, correlationId });
+        }
       } finally {
         if (!navigating) {
           submitting.current = false;
@@ -453,6 +462,12 @@ export default function BookingForm({
       <fieldset disabled={isSaving} className="contents">
       {isEditing && <input type="hidden" name="id" value={initialData.id} />}
       <input type="hidden" name="returnTo" value={safeReturnTo} />
+      {!viewOnly && <SupplierPaymentRecovery scope={operationScope} disabled={isSaving} onRecovered={() => {
+        verificationRequired.current = true;
+        setRequiresVerification(true);
+        setSaveFailure(null);
+        setErrorMessage(null);
+      }} />}
 
       {tierError && <p role="alert" className="rounded-xl bg-red-50 p-4 text-red-700 md:col-span-2">{tierError}</p>}
       {preserveEconomics && <p className="text-sm text-zinc-600 md:col-span-2">Importi salvati conservati. Il cambio di paganti, esperienza, canale o prezzo concordato richiede un nuovo calcolo.</p>}

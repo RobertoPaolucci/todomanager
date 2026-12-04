@@ -7,6 +7,7 @@ import SectionCard from "@/components/SectionCard";
 import { supabaseServer } from "@/lib/supabase-server";
 import SupplierPaymentForm from "../SupplierPaymentForm";
 import PaymentBulkSelector from "../PaymentBulkSelector";
+import SupplierPaymentRecovery from "@/components/SupplierPaymentRecovery";
 import { getSelectableAmount, getCurrentPaidAmount as getBookingPaidAmount } from "../payment-selection";
 
 function formatEuro(value: number) {
@@ -755,6 +756,8 @@ export default async function DettaglioPagamentiFornitorePage({
         </div>
       </div>
 
+      {!(showPayModal && canRegisterPayment && selectedPayBusinessUnitId) &&
+        <SupplierPaymentRecovery scope={`supplier-payment:${supplierId}`} />}
       {showPayModal && canRegisterPayment && selectedPayBusinessUnitId && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-900/40 p-4 backdrop-blur-sm">
           <div className="w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl">
@@ -762,7 +765,7 @@ export default async function DettaglioPagamentiFornitorePage({
               Registra Pagamento
             </h2>
 
-            <SupplierPaymentForm>
+            <SupplierPaymentForm supplierId={supplierId}>
               <input type="hidden" name="supplier_id" value={supplierId} />
               <input
                 type="hidden"

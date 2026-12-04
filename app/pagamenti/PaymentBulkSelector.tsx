@@ -3,7 +3,8 @@
 import { useMemo, useRef, useState, useTransition } from "react";
 import { bulkMarkSupplierPaymentsPaid } from "./actions";
 import { PAYMENT_METHOD_OPTIONS } from "./payment-selection";
-import { beginSupplierPaymentIntent } from "@/lib/supplier-payment-intent";
+import { beginSupplierPaymentIntent, supplierPaymentIntentChanged } from "@/lib/supplier-payment-intent";
+import SupplierPaymentRecovery from "@/components/SupplierPaymentRecovery";
 
 type Movement = {
   id: number;
@@ -41,6 +42,7 @@ export default function PaymentBulkSelector({ supplierId, rows, today, returnToP
   const [method, setMethod] = useState("Bonifico Bancario");
   const [isPending, startTransition] = useTransition();
   const submitting = useRef(false);
+  const scope = `supplier-payment-bulk:${supplierId}`;
   const [message, setMessage] = useState<{ ok: number[]; errors: { id: number; reason: string }[] } | null>(null);
 
   const years = useMemo(() => Array.from(new Set(rows.map((row) => row.booking_date?.slice(0, 4)).filter(Boolean))).sort().reverse() as string[], [rows]);
@@ -79,13 +81,15 @@ export default function PaymentBulkSelector({ supplierId, rows, today, returnToP
     formData.set("payment_date", today);
     startTransition(async () => {
       try {
-        const complete = await beginSupplierPaymentIntent(formData, "supplier-payment-bulk");
+        const complete = await beginSupplierPaymentIntent(formData, scope);
         const result = await bulkMarkSupplierPaymentsPaid(formData);
-        if (result.confirmed) complete();
+        if (result.confirmed || result.rejected) complete(result.rejected);
         setMessage({ ok: result.paid, errors: result.failures });
         setSelected((current) => current.filter((id) => !result.paid.includes(id)));
-      } catch {
-        setMessage({ ok: [], errors: [{ id: 0, reason: "Esito non verificato. Ripeti la stessa richiesta per recuperare il risultato." }] });
+      } catch (error) {
+        const reason = error instanceof Error && error.message === supplierPaymentIntentChanged
+          ? error.message : "Esito non verificato. Verifica il salvataggio precedente.";
+        setMessage({ ok: [], errors: [{ id: 0, reason }] });
       } finally {
         submitting.current = false;
       }
@@ -94,6 +98,10 @@ export default function PaymentBulkSelector({ supplierId, rows, today, returnToP
 
   return (
     <div className="space-y-4">
+      <SupplierPaymentRecovery scope={scope} disabled={isPending} onRecovered={() => {
+        setMessage(null);
+        setSelected([]);
+      }} />
       <div className="rounded-2xl border border-zinc-200 bg-zinc-50 p-4">
         <div className="grid gap-3 md:grid-cols-4">
           <label className="text-sm font-medium text-zinc-700 md:col-span-2">Ricerca

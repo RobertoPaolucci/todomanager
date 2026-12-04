@@ -21,7 +21,7 @@ function paymentInput(formData: FormData) {
 }
 
 type BulkResult = { paid: number[]; failures: { id: number; reason: string }[] };
-const uncertainPayment = "Esito non verificato. Ripeti la stessa richiesta per recuperare il risultato.";
+const uncertainPayment = "Esito non verificato. Verifica il salvataggio precedente.";
 
 export async function addSupplierPayment(formData: FormData) {
   const user = await requireServerActionUser();
@@ -32,20 +32,25 @@ export async function addSupplierPayment(formData: FormData) {
   if (!Number.isSafeInteger(input.supplier_id) || input.supplier_id <= 0 ||
     !input.payment_date || !input.payment_method || !Number.isFinite(amount) || amount <= 0 ||
     (unit !== null && (!Number.isSafeInteger(unit) || unit <= 0))) {
-    throw new Error("Compila tutti i campi obbligatori del pagamento.");
+    return { error: "Compila tutti i campi obbligatori del pagamento.", rejected: true };
   }
   const operation = supplierPaymentOperation(formData, user.id, "payment");
   const { data, error } = await operation.write<{ saved: boolean }>({
     ...input, business_unit_id: unit, amount,
   });
-  if (!data?.saved) throw new Error(supplierPaymentError(error) ?? uncertainPayment);
+  if (!data?.saved) {
+    const message = supplierPaymentError(error);
+    return { error: message ?? uncertainPayment, rejected: Boolean(message) };
+  }
   refreshPayments(input.supplier_id);
   redirect(`/pagamenti/${input.supplier_id}`);
 }
 
 export async function bulkMarkSupplierPaymentsPaid(formData: FormData) {
   const authorization = await authorizeServerAction();
-  const fail = (reason: string) => ({ paid: [] as number[], failures: [{ id: 0, reason }], confirmed: false });
+  const fail = (reason: string, rejected = true) => ({
+    paid: [] as number[], failures: [{ id: 0, reason }], confirmed: false, rejected,
+  });
   if ("error" in authorization) return { ...fail(authorization.error), code: authorization.code };
   const input = paymentInput(formData);
   let selected: Record<string, number>;
@@ -65,8 +70,8 @@ export async function bulkMarkSupplierPaymentsPaid(formData: FormData) {
   const { data, error } = await operation.write<BulkResult>({ ...input, selected });
   if (!data) {
     const message = supplierPaymentError(error);
-    return fail(message ?? uncertainPayment);
+    return fail(message ?? uncertainPayment, Boolean(message));
   }
   refreshPayments(input.supplier_id);
-  return { ...data, confirmed: true };
+  return { ...data, confirmed: true, rejected: false };
 }

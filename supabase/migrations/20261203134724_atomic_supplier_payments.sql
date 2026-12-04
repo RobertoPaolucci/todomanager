@@ -48,6 +48,9 @@ declare
   values_sql text;
   explicit_payment boolean;
   scope_changed boolean;
+  movement_id public.supplier_payments.id%type;
+  movements jsonb := '[]';
+  verified_paid numeric;
   allowed_columns constant text[] := array[
     'business_unit_id','channel_id','booking_source','experience_id','supplier_id',
     'booking_reference','booking_created_at','customer_name','customer_phone','customer_email',
@@ -71,7 +74,7 @@ begin
     if receipt.actor_id <> p_actor or receipt.fingerprint <> p_fingerprint then
       raise exception using errcode = '22023', message = 'payment_operation_conflict';
     end if;
-    return receipt.result;
+    return receipt.result - 'movements';
   end if;
 
   if p_kind in ('create', 'update') then
@@ -147,6 +150,19 @@ begin
       raise exception using errcode = '22023', message = 'invalid_payment_scope';
     end if;
 
+    if explicit_payment and old_paid > 0 and (scope_changed or paid < old_paid) then
+      -- Only movements linked to this booking by a committed operation count as evidence.
+      select coalesce(sum(p.amount), 0) into verified_paid
+      from public.supplier_payment_operations op
+      cross join lateral jsonb_array_elements(op.result->'movements') as m
+      join public.supplier_payments p on p.id = (jsonb_populate_record(null::public.supplier_payments, m)).id
+      where m->>'booking_id' = previous.id::text and p.supplier_id = previous.supplier_id
+        and p.business_unit_id = previous.business_unit_id;
+      if verified_paid <> old_paid then
+        raise exception using errcode = '22023', message = 'legacy_payment_requires_review';
+      end if;
+    end if;
+
     if p_input->'price' is not null and p_input->'price' <> 'null'::jsonb then
       price := jsonb_populate_record(null::public.experience_channel_prices, p_input->'price');
       if price.experience_id is distinct from candidate.experience_id
@@ -182,7 +198,9 @@ begin
       if scope_changed and old_paid > 0 then
         insert into public.supplier_payments(supplier_id, business_unit_id, amount, payment_date, payment_method, notes)
           values (previous.supplier_id, previous.business_unit_id, -old_paid, pay_date, method,
-            'Storno per cambio fornitore da Modifica Prenotazione - ' || label);
+            'Storno per cambio fornitore da Modifica Prenotazione - ' || label)
+          returning id into movement_id;
+        movements := movements || jsonb_build_array(jsonb_build_object('booking_id', booked.id, 'id', movement_id));
         old_paid := 0;
       end if;
       delta := paid - old_paid;
@@ -192,7 +210,9 @@ begin
             (case when p_kind = 'create' then 'Registrazione pagamento da Nuova Prenotazione'
                when scope_changed then 'Registrazione pagamento per cambio fornitore da Modifica Prenotazione'
                when delta < 0 then 'Storno pagamento da Modifica Prenotazione'
-               else 'Registrazione pagamento da Modifica Prenotazione' end) || ' - ' || label);
+               else 'Registrazione pagamento da Modifica Prenotazione' end) || ' - ' || label)
+          returning id into movement_id;
+        movements := movements || jsonb_build_array(jsonb_build_object('booking_id', booked.id, 'id', movement_id));
       end if;
     end if;
     outcome := jsonb_build_object('id', booked.id, 'booking_reference', booked.booking_reference);
@@ -263,7 +283,9 @@ begin
         end if;
         insert into public.supplier_payments(supplier_id, business_unit_id, amount, payment_date, payment_method, notes)
           values (supplier, booked.business_unit_id, delta, pay_date, method,
-            coalesce(note, 'Pagamento massivo prenotazione #' || booked.id));
+            coalesce(note, 'Pagamento massivo prenotazione #' || booked.id))
+          returning id into movement_id;
+          movements := movements || jsonb_build_array(jsonb_build_object('booking_id', booked.id, 'id', movement_id));
         settled := array_append(settled, booked.id);
       else
         exit when remaining = 0;
@@ -293,7 +315,8 @@ begin
     end if;
   end if;
 
-  update public.supplier_payment_operations set result = outcome where id = p_id;
+  update public.supplier_payment_operations
+    set result = outcome || jsonb_build_object('movements', movements) where id = p_id;
   return outcome;
 end;
 $$;

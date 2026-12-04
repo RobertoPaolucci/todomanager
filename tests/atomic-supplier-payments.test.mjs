@@ -136,13 +136,32 @@ test('isolated supplier payments: SQL migration, writes, rollback, replay and ro
     assert.equal((await snapshot(db, id)).supplier_amount_paid, 0);
   });
 
+  await t.test('historical positive balance cannot be reversed using an unlinked movement or a matching note', async () => {
+    const { rows: [{ id }] } = await db.query(`insert into bookings
+      (experience_id, business_unit_id, supplier_id, total_supplier_cost, supplier_amount_paid, supplier_payment_status)
+      values (1,1,1,100,50,'partial') returning id`);
+    await db.query(`insert into supplier_payments (supplier_id, business_unit_id, amount, payment_date, payment_method, notes)
+      values (1,1,50,'2025-01-01','Bonifico Bancario',$1)`,
+      [`Registrazione pagamento da Nuova Prenotazione - prenotazione #${id}`]);
+    const before = await scalar(db, 'select count(*) value from supplier_payments');
+    await assert.rejects(update(db, id, { experience_id: 3, supplier_id: 2, supplier_amount_paid: 50 }), /legacy_payment_requires_review/);
+    await assert.rejects(update(db, id, { supplier_amount_paid: 20 }), /legacy_payment_requires_review/);
+    await update(db, id, { booking_reference: 'LEGACY-PARTIAL' });
+    assert.equal((await snapshot(db, id)).supplier_amount_paid, 50);
+    assert.equal((await snapshot(db, id)).supplier_id, 1);
+    assert.equal(await scalar(db, 'select count(*) value from supplier_payments'), before);
+  });
+
   await t.test('bulk checks confirmed residuals, keeping the business units separate', async () => {
     const { id: first } = await call(db, 'create', { booking: booking() });
     const { id: second } = await call(db, 'create', { booking: booking(2, 2) });
     await assert.rejects(call(db, 'bulk', { supplier_id: 1, selected: { [first]: 100, [second]: 99 } }), /payment_residual_changed/);
     assert.equal((await snapshot(db, first)).supplier_amount_paid, 0);
-    const result = await call(db, 'bulk', { supplier_id: 1, selected: { [first]: 100, [second]: 100 } });
+    const key = randomUUID();
+    const input = { supplier_id: 1, selected: { [first]: 100, [second]: 100 } };
+    const result = await call(db, 'bulk', input, key);
     assert.deepEqual(result.paid.map(Number), [Number(first), Number(second)]);
+    assert.deepEqual(await call(db, 'bulk', input, key), result);
     assert.equal(Number(await scalar(db, 'select count(*) value from supplier_payments where business_unit_id=2')), 1);
   });
 

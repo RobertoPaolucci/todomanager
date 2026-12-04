@@ -5,10 +5,19 @@ import { supabaseServer } from "@/lib/supabase-server";
 
 type OperationKind = "create" | "update" | "payment" | "bulk";
 
+export function validSupplierPaymentOperationId(id: string) {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id);
+}
+
+export function readSupplierPaymentReceipt(id: string, actor: string) {
+  return supabaseServer.from("supplier_payment_operations")
+    .select("fingerprint, result").eq("id", id).eq("actor_id", actor).maybeSingle();
+}
+
 export function supplierPaymentOperation(formData: FormData, actor: string, kind: OperationKind) {
   const submittedKey = formData.get("supplier_operation_id");
   const id = submittedKey === null ? randomUUID() : String(submittedKey);
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)) {
+  if (!validSupplierPaymentOperationId(id)) {
     throw new Error("Identificativo operazione non valido.");
   }
   const fields = [...formData.entries()]
@@ -20,8 +29,7 @@ export function supplierPaymentOperation(formData: FormData, actor: string, kind
     async previous<T>() {
       if (submittedKey === null) return null;
       try {
-        const { data, error } = await supabaseServer.from("supplier_payment_operations")
-          .select("fingerprint, result").eq("id", id).eq("actor_id", actor).maybeSingle();
+        const { data, error } = await readSupplierPaymentReceipt(id, actor);
         if (error) return { unavailable: true as const };
         if (data && data.fingerprint !== fingerprint) return { conflict: true as const };
         return data ? { result: data.result as T } : null;
