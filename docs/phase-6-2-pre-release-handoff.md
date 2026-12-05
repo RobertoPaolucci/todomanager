@@ -1,5 +1,19 @@
 # Fase 6.2 · Blocchi pre-rilascio e sincronizzazione dei due PC
 
+## Chiusura del rilascio · 5 dicembre 2026
+
+**Fase 6.2 rilasciata in produzione. Programma di revisione straordinaria concluso.**
+
+- Backup Supabase delle 13:43 CET verificato e disponibile sul PC di casa. Durante la migrazione sono stati sospesi i salvataggi manuali e le elaborazioni Make, con gli eventi in ingresso recuperabili.
+- Su Supabase Production è stata applicata e registrata solo la migrazione `20261203134724`. Verificate la tabella `supplier_payment_operations` con RLS attiva, la firma della RPC `save_supplier_payment_operation(uuid,uuid,text,text,jsonb)` e i permessi di `service_role`. Le otto voci preesistenti dello storico sono rimaste intatte.
+- `main` è stato aggiornato in fast-forward a `2cff4ece922385ede39145ed2347bb2d5296ae66`. Il check Vercel associato al commit è riuscito. L’operatore ha confermato **Production / Ready / main / `2cff4ec`** e l’accesso a Todo Manager. [Deployment Vercel](https://vercel.com/robertopaoluccis-projects/todomanager/EeJQmdrqKabCDBadZ15FeMgaFM4d)
+- L’operatore ha confermato il ripristino delle pianificazioni originali dei tre scenari Make: Integration Email (`6965871`), Integration Google Calendar (`5591922`) e Integration Webhooks (`4910924`).
+- Il controllo immediato in sola lettura ha confermato lo SHA di `main` su GitHub, la presenza dei due oggetti e della singola voce di migrazione su Supabase e zero attese di lock nel database nell’istantanea osservata. Lo stato di Production e la riattivazione Make sono stati confermati dall’operatore.
+
+**Rischi residui accettati al rilascio.** Restano senza evidenza integrativa il percorso completo Next/Auth/PostgREST su Supabase isolato e il comportamento effettivo di Make sui due tipi di HTTP 409, compresi conservazione del payload, retry del conflitto temporaneo e revisione del conflitto contabile. I risultati dei collaudi isolati e le istruzioni di rollback restano documentati sotto.
+
+## Resoconto storico pre-rilascio
+
 **Rilascio ancora sospeso dopo i collaudi locali del 5 dicembre 2026.** Il branch `phase-6-2-atomic-supplier-payments` sul PC di casa è stato sincronizzato in fast-forward a `bc813c9c3ad9c995698ef17b401de92fa1c79efe`. Il codice applicativo resta quello di `88998f83a4a097d114e65be6ecd93e94e23a61eb`; questa sessione modifica esclusivamente il presente documento. Superate 16 verifiche aggiuntive, con i limiti descritti nella sezione del 5 dicembre sul PC di casa: componenti browser, azioni e route reali collegati a PostgreSQL nativo tramite adattatore di test, senza lo stack Supabase/Next completo. Restano da certificare quel percorso autenticato e la gestione dei 409 nello scenario Make. In produzione resta, secondo il passaggio precedente, la Fase 6.1, SHA `09819da086af607d7b16ab1868788e317c3a5e7e`; nessun rilascio o intervento sul database di produzione è stato eseguito. La migrazione `20261203134724` è stata applicata solo al database locale ripristinato. La regola Vercel esclude il branch dedicato dai deploy automatici.
 
 ## Stato dei cinque blocchi
