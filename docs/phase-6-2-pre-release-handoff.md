@@ -95,6 +95,26 @@ Se il branch locale è assente, sostituire lo switch con `git switch --track ori
 
 Restano aperti il collaudo browser dei tre recuperi dopo risposta persa, Make/HTTP 409, il collaudo completo dei writer sul ripristino e l'allineamento dello storico migrazioni prima di un eventuale rilascio. Non applicare in produzione la migrazione sulla base del solo esito di questi test. Il rilascio richiede un’autorizzazione distinta.
 
+## Verifiche del 5 dicembre 2026 · PC della fattoria
+
+Branch dedicato allineato a GitHub sullo SHA `9f63f7a6b8341664991ec57f215a5c34e0c930ec` prima di aggiornare questo documento. I controlli già superati il 4 dicembre restano validi per lo stesso codice applicativo.
+
+| Verifica | Esito |
+| --- | --- |
+| Recupero da browser per prenotazione, pagamento singolo e saldo massivo | Aperto. La configurazione locale punta al progetto Supabase remoto. Il progetto non espone branch di sviluppo e sul PC della fattoria non è stato trovato lo stack Supabase di test o il cluster ripristinato. |
+| Writer Google Calendar, Viator e CSV su Fase 6.1 e 6.2 | Aperto per lo stesso prerequisito. Il ripristino e la copia sintetica documentati sono sul PC di casa. La directory PGlite locale serve alle suite isolate già coperte. |
+| Migrazione `20261203134724` | Preflight in sola lettura completato. Sul remoto sono assenti la versione nello storico, la tabella delle ricevute e la firma RPC della 6.2. Sono presenti le sei tabelle applicative referenziate dalla funzione e i quattro ruoli attesi. Lo storico remoto ha 8 versioni contro 26 file locali e contiene versioni assenti dal repository. |
+
+Riprendere dal PC di casa usando lo schema ripristinato e una configurazione applicativa Supabase isolata verificata prima di inviare richieste. Nei tre flussi browser lasciare completare la scrittura, interrompere la risposta e ricaricare la stessa scheda. Verificare che il pulsante legga la ricevuta e che saldo e movimenti confermino un solo salvataggio. Esercitare i tre writer attraverso le rispettive route o azioni, prima con la 6.1 e poi con la 6.2, includendo un aggiornamento concorrente a un pagamento. Make/HTTP 409 resta aperto.
+
+### Applicazione della sola migrazione, dopo autorizzazione
+
+1. Riconfermare il progetto di destinazione, il punto di ripristino, l'assenza degli oggetti e della versione e la sospensione delle scritture contabili. Il file approvato ha blob Git `d264e97194cb2e8b4cfcfdb202f6853ad6c011aa`. Apre e chiude la propria transazione e crea la tabella delle ricevute e la RPC con i relativi permessi.
+2. Con una connessione confermata al database di produzione e il ruolo `postgres`, eseguire esclusivamente `psql -X -v ON_ERROR_STOP=1 -f supabase/migrations/20261203134724_atomic_supplier_payments.sql`. Fermarsi se il comando fallisce. In caso di esito incerto, controllare il catalogo prima di valutare un nuovo tentativo. [Riferimento psql](https://www.postgresql.org/docs/17/app-psql.html)
+3. Dopo il commit SQL, verificare in lettura proprietà, firma, RLS e permessi della tabella e della RPC. Se la versione è ancora assente nello storico, registrare solo `20261203134724` come `applied` tramite `supabase migration repair`, verificando prima la sintassi e il target con l'help della CLI disponibile. Ricontrollare la singola voce. Evitare il `db push` generale. [Riferimento Supabase CLI](https://supabase.com/docs/reference/cli/supabase-migration-repair)
+
+Le interrogazioni remote hanno letto solo catalogo e storico. Il vincolo preesistente `realtime.messages.messages_payload_exclusive` risulta ancora non validato. Confermata la decisione di lasciarlo fuori dall'intervento.
+
 ## Sequenza di rilascio dopo autorizzazione
 
 1. Approvare lo SHA aggiornato su GitHub e chiudere tutti i blocchi. Verificare il backup e sospendere i nuovi salvataggi contabili sui due PC, preservando gli eventi in coda.
