@@ -1,3 +1,4 @@
+import { getBookingHistoryIdentity } from "@/lib/bokun-booking-identity";
 import { supabaseServer } from "@/lib/supabase-server";
 import type { QueryData } from "@supabase/supabase-js";
 
@@ -7,7 +8,13 @@ export async function getDashboardStats() {
     .select(`
       id,
       booking_date,
+      booking_reference,
+      bokun_booking_reference,
+      business_unit_id,
+      is_cancelled,
+      channel_id,
       booking_source,
+      channels(name),
       total_customer,
       total_to_you,
       total_supplier_cost,
@@ -22,7 +29,7 @@ export async function getDashboardStats() {
     const { data, error } = await query.range(from, from + pageSize - 1);
 
     if (error) {
-      throw new Error(`Errore caricamento dashboard: ${error.message}`);
+      throw new Error("Errore caricamento storico prenotazioni per canale");
     }
 
     const page = data || [];
@@ -30,7 +37,24 @@ export async function getDashboardStats() {
     if (page.length < pageSize) break;
   }
 
-  const channelStartDate = safeBookings.reduce<string | null>(
+  const latestBookingByKey = new Map<string, (typeof safeBookings)[number]>();
+
+  for (const booking of safeBookings) {
+    const reference = String(booking.booking_reference || "").trim().toUpperCase();
+    const key = booking.bokun_booking_reference
+      ? getBookingHistoryIdentity(booking)
+      : reference ? `ref:${reference}` : `id:${booking.id}`;
+    const current = latestBookingByKey.get(key);
+
+    if (!current || Number(booking.id) > Number(current.id)) {
+      latestBookingByKey.set(key, booking);
+    }
+  }
+
+  const activeBookings = Array.from(latestBookingByKey.values()).filter(
+    (booking) => !booking.is_cancelled
+  );
+  const channelStartDate = activeBookings.reduce<string | null>(
     (earliest, booking) =>
       booking.booking_date && (!earliest || booking.booking_date < earliest)
         ? booking.booking_date
@@ -54,20 +78,24 @@ export async function getDashboardStats() {
     }
   );
 
-  const bookingsByChannelMap = safeBookings.reduce<Record<string, number>>(
-    (acc, booking) => {
-      const channel = booking.booking_source || "Unknown";
-      acc[channel] = (acc[channel] || 0) + 1;
-      return acc;
-    },
-    {}
-  );
+  const bookingsByChannelMap = new Map<string, { key: string; channel: string; count: number }>();
 
-  const bookingsByChannel = Object.entries(bookingsByChannelMap)
-    .map(([channel, count]) => ({
-      channel,
-      count,
-    }))
+  for (const booking of activeBookings) {
+    const channelId = Number(booking.channel_id);
+    const source = (booking.booking_source || "").trim().replace(/\s+/g, " ");
+    const hasChannelId = Number.isSafeInteger(channelId) && channelId > 0;
+    const key = hasChannelId ? `id:${channelId}` : `name:${source.toLowerCase()}`;
+    const channel = Array.isArray(booking.channels) ? booking.channels[0] : booking.channels;
+    const stats = bookingsByChannelMap.get(key) ?? {
+      key,
+      channel: channel?.name || source || "Sconosciuto",
+      count: 0,
+    };
+    stats.count += 1;
+    bookingsByChannelMap.set(key, stats);
+  }
+
+  const bookingsByChannel = Array.from(bookingsByChannelMap.values())
     .sort((a, b) => b.count - a.count);
 
   return {

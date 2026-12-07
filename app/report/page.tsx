@@ -2,7 +2,9 @@ export const dynamic = "force-dynamic";
 
 import Sidebar from "@/components/Sidebar";
 import SectionCard from "@/components/SectionCard";
+import { getBookingHistoryIdentity } from "@/lib/bokun-booking-identity";
 import { supabaseServer } from "@/lib/supabase-server";
+import type { QueryData } from "@supabase/supabase-js";
 import Link from "next/link";
 
 const MONTHS = ["Gen", "Feb", "Mar", "Apr", "Mag", "Gio", "Lug", "Ago", "Set", "Ott", "Nov", "Dic"];
@@ -26,16 +28,57 @@ export default async function ReportPage({ searchParams }: PageProps) {
   const currentYear = new Date().getFullYear().toString();
   const selectedYear = params.year || currentYear;
 
-  const { data: bookings, error } = await supabaseServer
-    .from("bookings")
-    .select("*")
-    .eq("is_cancelled", false);
+  const pageSize = 1000;
+  const bookingsQuery = () =>
+    supabaseServer
+      .from("bookings")
+      .select("*, channels(name)")
+      .order("id", { ascending: true });
+  const allBookings: QueryData<ReturnType<typeof bookingsQuery>> = [];
 
-  if (error) {
-    console.error({ event: "report_bookings_read_failed" });
+  for (let from = 0; ; from += pageSize) {
+    const { data, error } = await bookingsQuery().range(from, from + pageSize - 1);
+
+    if (error) {
+      console.error({ event: "report_bookings_read_failed", offset: from });
+      return (
+        <main className="min-h-screen bg-zinc-50 p-6">
+          <div className="mx-auto grid max-w-7xl gap-6 lg:grid-cols-[260px_1fr]">
+            <Sidebar />
+
+            <div className="space-y-6 pb-10">
+              <h1 className="text-3xl font-bold text-zinc-900">Dashboard Report</h1>
+              <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">
+                Impossibile caricare le prenotazioni del Report. Ricarica la pagina per riprovare.
+              </p>
+            </div>
+          </div>
+        </main>
+      );
+    }
+
+    allBookings.push(...data);
+    if (data.length < pageSize) break;
   }
 
-  const validBookings = bookings || [];
+  const latestBookingByKey = new Map<string, (typeof allBookings)[number]>();
+
+  for (const booking of allBookings) {
+    const reference = String(booking.booking_reference || "").trim().toUpperCase();
+    const key = booking.bokun_booking_reference
+      ? getBookingHistoryIdentity(booking)
+      : reference ? `ref:${reference}` : `id:${booking.id}`;
+    const current = latestBookingByKey.get(key);
+
+    if (!current || Number(booking.id) > Number(current.id)) {
+      latestBookingByKey.set(key, booking);
+    }
+  }
+
+  // Filter after deduplication so a cancelled latest version suppresses older versions.
+  const validBookings = Array.from(latestBookingByKey.values()).filter(
+    (booking) => !booking.is_cancelled
+  );
 
   const availableYears = Array.from(
     new Set(
@@ -72,7 +115,7 @@ export default async function ReportPage({ searchParams }: PageProps) {
       );
       const count = monthYearBookings.length;
       const pax = monthYearBookings.reduce(
-        (sum, b) => sum + Number(b.total_people || b.pax || 0),
+        (sum, b) => sum + Number(b.total_people || 0),
         0
       );
       monthData[`count_${year}`] = count;
@@ -98,25 +141,35 @@ export default async function ReportPage({ searchParams }: PageProps) {
   let totalMargin = 0;
   let totalPax = 0;
 
-  const channelsMap: Record<string, { count: number; revenue: number; pax: number }> = {};
+  const channelsMap = new Map<string, { name: string; count: number; revenue: number; pax: number }>();
   const experiencesMap: Record<string, { count: number; revenue: number; pax: number }> = {};
 
   yearBookings.forEach((b) => {
     const revenue = Number(b.total_customer || 0);
     const net = Number(b.total_to_you || 0);
     const margin = Number(b.margin_total || 0);
-    const pax = Number(b.pax || b.total_people || 0);
+    const pax = Number(b.total_people || 0);
 
     totalRevenue += revenue;
     totalToYou += net;
     totalMargin += margin;
     totalPax += pax;
 
-    const source = b.booking_source || "Sconosciuto";
-    if (!channelsMap[source]) channelsMap[source] = { count: 0, revenue: 0, pax: 0 };
-    channelsMap[source].count += 1;
-    channelsMap[source].revenue += revenue;
-    channelsMap[source].pax += pax;
+    const channelId = Number(b.channel_id);
+    const source = (b.booking_source || "").trim().replace(/\s+/g, " ");
+    const hasChannelId = Number.isSafeInteger(channelId) && channelId > 0;
+    const channelKey = hasChannelId ? `id:${channelId}` : `name:${source.toLowerCase()}`;
+    const channel = Array.isArray(b.channels) ? b.channels[0] : b.channels;
+    const channelStats = channelsMap.get(channelKey) ?? {
+      name: channel?.name || source || "Sconosciuto",
+      count: 0,
+      revenue: 0,
+      pax: 0,
+    };
+    channelStats.count += 1;
+    channelStats.revenue += revenue;
+    channelStats.pax += pax;
+    channelsMap.set(channelKey, channelStats);
 
     const expName = b.experience_name || "Esperienza rimossa";
     if (!experiencesMap[expName]) experiencesMap[expName] = { count: 0, revenue: 0, pax: 0 };
@@ -125,7 +178,7 @@ export default async function ReportPage({ searchParams }: PageProps) {
     experiencesMap[expName].pax += pax;
   });
 
-  const topChannels = Object.entries(channelsMap)
+  const topChannels = Array.from(channelsMap.entries())
     .sort((a, b) => b[1].revenue - a[1].revenue)
     .slice(0, 5);
 
@@ -169,41 +222,46 @@ export default async function ReportPage({ searchParams }: PageProps) {
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <div className="rounded-2xl border border-zinc-200 bg-white p-6 shadow-sm">
-              <p className="mb-2 text-xs font-bold uppercase tracking-wider text-zinc-500">Fatturato Lordo</p>
+              <p className="mb-2 text-xs font-bold uppercase tracking-wider text-zinc-500">Valore al pubblico – {selectedYear}</p>
               <h3 className="text-3xl font-black text-zinc-900">{formatEuro(totalRevenue)}</h3>
-              <p className="mt-2 text-xs text-zinc-400">Valore totale venduto al cliente</p>
+              <p className="mt-2 text-xs text-zinc-400">Importo al pubblico registrato. Può non essere valorizzato per alcuni partner.</p>
             </div>
 
             <div className="rounded-2xl border border-zinc-200 border-l-4 border-l-blue-500 bg-white p-6 shadow-sm">
-              <p className="mb-2 text-xs font-bold uppercase tracking-wider text-zinc-500">Fatturato Netto</p>
+              <p className="mb-2 text-xs font-bold uppercase tracking-wider text-zinc-500">Ricavi spettanti – {selectedYear}</p>
               <h3 className="text-3xl font-black text-blue-600">{formatEuro(totalToYou)}</h3>
-              <p className="mt-2 text-xs text-zinc-400">Tolte le commissioni OTA</p>
+              <p className="mt-2 text-xs text-zinc-400">Importi spettanti per le prenotazioni, indipendentemente dallo stato del pagamento.</p>
             </div>
 
             <div className="rounded-2xl border border-zinc-200 border-l-4 border-l-green-500 bg-white p-6 shadow-sm">
-              <p className="mb-2 text-xs font-bold uppercase tracking-wider text-zinc-500">Margine Utile</p>
+              <p className="mb-2 text-xs font-bold uppercase tracking-wider text-zinc-500">Margine sui fornitori – {selectedYear}</p>
               <div className="flex items-baseline gap-2">
                 <h3 className="text-3xl font-black text-green-600">{formatEuro(totalMargin)}</h3>
                 <span className="rounded-lg bg-green-100 px-2 py-1 text-xs font-bold text-green-700">
                   {marginPercentage}%
                 </span>
               </div>
-              <p className="mt-2 text-xs text-zinc-400">I tuoi guadagni reali sul netto</p>
+              <p className="mt-2 text-xs text-zinc-400">Ricavi spettanti meno costi fornitori registrati.</p>
             </div>
 
             <div className="rounded-2xl border border-zinc-200 border-l-4 border-l-amber-500 bg-white p-6 shadow-sm">
-              <p className="mb-2 text-xs font-bold uppercase tracking-wider text-zinc-500">Passeggeri totali</p>
+              <p className="mb-2 text-xs font-bold uppercase tracking-wider text-zinc-500">Partecipanti totali – {selectedYear}</p>
               <h3 className="text-3xl font-black text-amber-600">
                 {totalPax} <span className="text-lg text-amber-500/50">Pax</span>
               </h3>
-              <p className="mt-2 text-xs text-zinc-400">In {yearBookings.length} prenotazioni</p>
+              <p className="mt-2 text-xs text-zinc-400">
+                Comprende partecipanti paganti e non paganti. In {yearBookings.length} prenotazioni.
+              </p>
             </div>
           </div>
 
           <div className="mt-8 flex items-center justify-between rounded-xl bg-zinc-900 p-4 text-white shadow-sm">
             <div>
               <h2 className="font-bold">Analisi Comparativa Anno su Anno</h2>
-              <p className="text-xs text-zinc-400">Confronto mesi dal 2025 in poi</p>
+              <p className="text-xs text-zinc-400">
+                Confronto mensile dal 2025 per data dell’esperienza, comprese le prenotazioni future.
+                Le presenze effettive possono differire.
+              </p>
             </div>
             <div className="flex items-center gap-4 rounded-lg bg-zinc-800 px-3 py-1.5">
               {displayChartYears.map((year, i) => (
@@ -263,7 +321,7 @@ export default async function ReportPage({ searchParams }: PageProps) {
               </div>
             </SectionCard>
 
-            <SectionCard title="Numero di Passeggeri (Pax)">
+            <SectionCard title="Partecipanti per mese">
               <div className="pb-8 pt-6">
                 <div className="flex h-56 gap-2">
                   <div className="flex w-8 shrink-0 flex-col justify-between pb-px text-right text-[10px] font-bold text-zinc-400">
@@ -312,15 +370,15 @@ export default async function ReportPage({ searchParams }: PageProps) {
           </div>
 
           <div className="mt-4 grid grid-cols-1 gap-6 lg:grid-cols-2">
-            <SectionCard title="🏆 Top Canali di Vendita">
+            <SectionCard title={`🏆 Top canali per valore al pubblico – ${selectedYear}`}>
               <div className="mt-2 space-y-5">
-                {topChannels.map(([name, stats], index) => {
+                {topChannels.map(([key, stats], index) => {
                   const percentage = totalRevenue > 0 ? (stats.revenue / totalRevenue) * 100 : 0;
                   return (
-                    <div key={name} className="relative">
+                    <div key={key} className="relative">
                       <div className="mb-1 flex items-end justify-between">
                         <span className="flex items-center gap-2 text-sm font-bold text-zinc-800">
-                          <span className="text-zinc-400">#{index + 1}</span> {name}
+                          <span className="text-zinc-400">#{index + 1}</span> {stats.name}
                         </span>
                         <span className="text-sm font-black text-zinc-900">{formatEuro(stats.revenue)}</span>
                       </div>
@@ -347,7 +405,7 @@ export default async function ReportPage({ searchParams }: PageProps) {
               </div>
             </SectionCard>
 
-            <SectionCard title="🎯 Top Esperienze (per Pax)">
+            <SectionCard title={`🎯 Esperienze per numero di partecipanti – ${selectedYear}`}>
               <div className="mt-2 space-y-4">
                 {topExperiences.map(([name, stats], index) => (
                   <div
@@ -363,7 +421,7 @@ export default async function ReportPage({ searchParams }: PageProps) {
                     </div>
                     <div className="text-right">
                       <p className="text-lg font-black text-zinc-900">{stats.pax}</p>
-                      <p className="text-[10px] font-bold uppercase text-zinc-400">Passeggeri</p>
+                      <p className="text-[10px] font-bold uppercase text-zinc-400">Partecipanti</p>
                     </div>
                   </div>
                 ))}

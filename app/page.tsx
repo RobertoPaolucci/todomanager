@@ -730,7 +730,11 @@ export default async function Home({ searchParams }: PageProps) {
   const currentRomeMonth = todayRomeParts[1];
   const currentRomeDay = todayRomeParts[2];
 
-  const { bookingsByChannel, channelStartDate } = await getDashboardStats();
+  const channelStats = await getDashboardStats().catch(() => {
+    console.error({ event: "dashboard_channel_history_read_failed" });
+    return null;
+  });
+  const bookingsByChannel = channelStats?.bookingsByChannel ?? [];
   const maxChannelCount = Math.max(...bookingsByChannel.map((c) => c.count), 1);
 
   const selectedMonthIsCurrent =
@@ -1132,6 +1136,9 @@ export default async function Home({ searchParams }: PageProps) {
               ) : null}
 
               <div className="mt-4 border-t border-dashed border-zinc-200 pt-5">
+                <h3 className="mb-3 text-sm font-black text-zinc-900">
+                  Entrate annuali previste – {selectedYear}
+                </h3>
                 <div className="mb-3 flex flex-wrap items-center gap-3 text-[11px] font-semibold text-zinc-600">
                   <span className="inline-flex items-center gap-1.5">
                     <span className="h-3 w-3 rounded-sm bg-blue-600" />
@@ -1544,7 +1551,7 @@ export default async function Home({ searchParams }: PageProps) {
           </div>
 
           <div className="order-3 md:order-none">
-          <SectionCard title="Esperienze più vendute (Pax Totali)">
+          <SectionCard title="Esperienze più vendute (Pax Totali, Storico)">
             <p className="-mt-2 mb-4 text-sm text-zinc-500">
               {formatHistoryPeriod(experienceStartDate)}
             </p>
@@ -1573,12 +1580,14 @@ export default async function Home({ searchParams }: PageProps) {
 
           <div className="order-3 md:order-none">
           <SectionCard title="Prenotazioni per canale (Storico)">
-            <p className="-mt-2 mb-4 text-sm text-zinc-500">
-              {formatHistoryPeriod(channelStartDate)}
+            <p className="-mt-2 mb-4 text-sm text-zinc-500" role={channelStats ? undefined : "alert"}>
+              {channelStats
+                ? formatHistoryPeriod(channelStats.channelStartDate)
+                : "Impossibile caricare lo storico delle prenotazioni per canale."}
             </p>
             <div className="space-y-4 pt-1">
               {bookingsByChannel.map((item) => (
-                <div key={item.channel} className="space-y-1.5">
+                <div key={item.key} className="space-y-1.5">
                   <div className="flex items-center justify-between gap-3 text-sm">
                     <span className="truncate font-medium text-zinc-800">
                       {item.channel}
