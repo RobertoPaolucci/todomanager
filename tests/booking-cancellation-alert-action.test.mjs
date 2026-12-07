@@ -94,6 +94,7 @@ function listHarness(action, rows = [1, 2].map(id => ({ id, notes: '🔴 Prenota
     'next/navigation': { useRouter: () => ({ refresh: () => { refreshes++; } }) },
     '@/lib/dashboard-alert-session': { withDashboardAlertSession: action => action() },
     '@/app/booking-cancellation-alert-actions': { acknowledgeBookingCancellationAlert: action },
+    '@/app/manual-booking-notification-actions': { acknowledgeManualBookingNotification: (id, version) => action(id, version, 'manual') },
     react: { useState, useTransition: () => {
       const [pending, setPending] = useState(false);
       return [pending, callback => {
@@ -177,6 +178,17 @@ test('unrelated alerts have a booking link but no read action', () => {
   const tree = h.render();
   assert.equal(nodes(tree).filter(n => n.type === 'button').length, 0);
   assert.equal(nodes(tree).filter(n => n.type === 'a').length, 3);
+});
+
+test('manual notifications use the manual read action through the shared button', async () => {
+  const calls = [];
+  const h = listHarness(async (...args) => { calls.push(args); return { success: true }; }, [
+    { id: 8, notes: 'Nuova prenotazione manuale', dashboard_manual: true, dashboard_event_version: version },
+  ]);
+  nodes(h.render()).find(node => node.type === 'button').props.onClick();
+  await h.flush();
+  assert.deepEqual(calls, [[8, version, 'manual']]);
+  assert.equal(h.refreshes, 1);
 });
 
 

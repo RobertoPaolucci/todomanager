@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { acknowledgeBookingCancellationAlert } from "@/app/booking-cancellation-alert-actions";
+import { acknowledgeManualBookingNotification } from "@/app/manual-booking-notification-actions";
 import { withDashboardAlertSession } from "@/lib/dashboard-alert-session";
 
 export type BookingNotification = {
@@ -17,11 +18,15 @@ export type BookingNotification = {
   is_cancelled: boolean | null;
   dashboard_event_version?: string | null;
   dashboard_acknowledged?: boolean;
+  dashboard_manual?: boolean;
+  booking_time?: string | null;
+  booking_reference?: string | null;
 };
 
-function CancellationReadButton({ alertId, eventVersion, onAcknowledged }: {
+function NotificationReadButton({ alertId, eventVersion, manual, onAcknowledged }: {
   alertId: number;
   eventVersion: string;
+  manual?: boolean;
   onAcknowledged: () => void;
 }) {
   const [error, setError] = useState<string | null>(null);
@@ -32,7 +37,8 @@ function CancellationReadButton({ alertId, eventVersion, onAcknowledged }: {
     setError(null);
     startTransition(async () => {
       try {
-        const result = await withDashboardAlertSession(() => acknowledgeBookingCancellationAlert(alertId, eventVersion));
+        const action = manual ? acknowledgeManualBookingNotification : acknowledgeBookingCancellationAlert;
+        const result = await withDashboardAlertSession(() => action(alertId, eventVersion));
         if (!result.success) {
           setError(result.error || "Lettura non confermata. Riprova.");
           return;
@@ -106,13 +112,13 @@ export default function NotificationCenterList({ initialAlerts, loadError }: {
           let bgClass = "bg-zinc-50 border-zinc-200";
           if (isRed) bgClass = "bg-red-50 border-red-200";
           else if (isYellow) bgClass = "bg-amber-50 border-amber-200";
-          else if (isGreen) bgClass = "bg-green-50 border-green-200";
+          else if (isGreen || alert.dashboard_manual) bgClass = "bg-green-50 border-green-200";
 
           return (
             <div key={`${alert.id}:${alert.dashboard_event_version ?? "other"}`}
               className={`rounded-lg border p-3 ${bgClass}`}>
               <Link
-                href={`/prenotazioni?highlight=${alert.id}`}
+                href={alert.dashboard_manual ? `/prenotazioni/${alert.id}/modifica` : `/prenotazioni?highlight=${alert.id}`}
                 className="block rounded-lg transition hover:shadow-md"
               >
                 <div className="flex items-start justify-between gap-3">
@@ -136,13 +142,19 @@ export default function NotificationCenterList({ initialAlerts, loadError }: {
                       </span>
                       <span className="text-[10px] text-zinc-300">●</span>
                       <span className="whitespace-nowrap text-[9px] font-bold uppercase tracking-wider text-blue-600">
-                        {alert.booking_source || "Bokun"}
+                        {alert.booking_source || (alert.dashboard_manual ? "Manuale" : "Bokun")}
                       </span>
                     </div>
 
                     <div className="truncate text-[11px] font-medium text-zinc-500">
                       {alert.experience_name}
                     </div>
+                    {alert.dashboard_manual && (
+                      <div className="mt-1 text-[11px] text-zinc-600">
+                        {alert.booking_time ? `Ore ${alert.booking_time.slice(0, 5)}` : "Orario da definire"}
+                        {" · Rif. "}{alert.booking_reference || `#${alert.id}`}
+                      </div>
+                    )}
                   </div>
 
                   <div className="shrink-0 self-center text-zinc-400">
@@ -163,7 +175,7 @@ export default function NotificationCenterList({ initialAlerts, loadError }: {
                 <span className="mt-2 inline-block text-xs font-bold text-blue-700 underline">Apri prenotazione</span>
               </Link>
               {alert.dashboard_event_version && (
-                <CancellationReadButton alertId={alert.id} eventVersion={alert.dashboard_event_version}
+                <NotificationReadButton alertId={alert.id} eventVersion={alert.dashboard_event_version} manual={alert.dashboard_manual}
                   onAcknowledged={() => setDismissed(previous => [...previous, alert.id + ":" + alert.dashboard_event_version])} />
               )}
             </div>

@@ -3,6 +3,7 @@ export const dynamic = "force-dynamic";
 import Link from "next/link";
 import AppShell from "@/components/AppShell";
 import BookingForm from "@/components/BookingForm";
+import ManualBookingNotification from "@/components/ManualBookingNotification";
 import { safeBookingReturnTo } from "@/lib/booking-save-result";
 import { getChannels, getExperiences } from "@/lib/queries";
 import { supabaseServer } from "@/lib/supabase-server";
@@ -221,14 +222,17 @@ export default async function ModificaPrenotazionePage({
                 )}
               </div>
 
-              <a
-                href={waUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex min-h-12 items-center justify-center rounded-xl border border-green-300 bg-white px-5 py-3 text-sm font-bold text-green-700 shadow-sm transition hover:bg-green-100"
-              >
-                WhatsApp fornitore
-              </a>
+              <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-start">
+                <a
+                  href={waUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex min-h-12 items-center justify-center rounded-xl border border-green-300 bg-white px-5 py-3 text-sm font-bold text-green-700 shadow-sm transition hover:bg-green-100"
+                >
+                  WhatsApp fornitore
+                </a>
+                <ManualBookingNotification bookingId={bookingId} />
+              </div>
             </div>
           </div>
         ) : (

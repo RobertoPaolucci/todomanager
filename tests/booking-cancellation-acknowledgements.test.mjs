@@ -19,7 +19,7 @@ async function setup() {
       customer_name text, cancelled_at timestamptz, total_to_you numeric, notes text, booking_date date,
       booking_time time, total_people int, experience_id bigint, experience_name text,
       channel_id bigint, booking_source text, updated_at timestamptz, supplier_id bigint,
-      supplier_amount_paid numeric, commission numeric);
+      supplier_amount_paid numeric, commission numeric, business_unit_id bigint);
     grant select, insert, update on bookings to service_role;
     insert into bookings(id,booking_reference,is_cancelled,customer_name,notes,booking_date,
       booking_time,total_people,experience_id,experience_name,channel_id,booking_source,total_to_you,
@@ -49,6 +49,66 @@ const alert = async (db, id = 1) => (await db.query('select * from booking_dashb
 const ack = async (db, version, id = 1, user = actor) => (await db.query(
   'select acknowledge_booking_cancellation_alert($1,$2,$3) as saved', [id, version, user])).rows[0].saved;
 const receipts = async db => (await db.query('select * from booking_cancellation_dashboard_acknowledgements order by booking_id,event_version')).rows;
+
+sqlTest('manual notification is opt-in, unique across operators and uses an independent shared receipt', async () => {
+  const db = await setup();
+  try {
+    await db.exec('update bookings set business_unit_id = id where id in (1, 2)');
+    const legacy = () => db.query(`select pg_get_viewdef('booking_dashboard_alerts'::regclass) as view,
+      pg_get_functiondef('acknowledge_booking_cancellation_alert(bigint,text,uuid)'::regprocedure) as rpc`);
+    const originalLegacy = (await legacy()).rows;
+    const file = readdirSync('supabase/migrations').find(name => name.endsWith('_manual_booking_dashboard_notifications.sql'));
+    await db.exec(readFileSync(`supabase/migrations/${file}`, 'utf8'));
+    assert.deepEqual((await legacy()).rows, originalLegacy);
+    const manual = async () => (await db.query('select * from manual_booking_dashboard_alerts order by id')).rows;
+    const create = async (id, user) => (await db.query(
+      'select create_manual_booking_dashboard_notification($1,$2) as saved', [id, user])).rows[0].saved;
+    const ackManual = async (id, eventVersion, user) => (await db.query(
+      'select acknowledge_manual_booking_dashboard_notification($1,$2,$3) as saved',
+      [id, eventVersion, user])).rows[0].saved;
+    const before = await snapshot(db);
+    const cancellation = await alert(db);
+    assert.deepEqual(await manual(), []);
+    assert.equal(await create(999, actor), false);
+
+    await db.exec('set role authenticated');
+    await assert.rejects(create(1, actor), /permission denied/);
+    await assert.rejects(create(2, actor), /permission denied/);
+    await assert.rejects(manual(), /permission denied/);
+    await db.exec('set role service_role');
+    assert.deepEqual(await Promise.all([create(1, actor), create(1, otherActor)]), [true, true]);
+    const [notification] = await manual();
+    assert.equal((await manual()).length, 1);
+    assert.equal(notification.notes, 'Nuova prenotazione manuale');
+    assert.equal(notification.booking_reference, 'SHARED-REF');
+    assert.equal(notification.booking_time, '10:00:00');
+    assert.equal(notification.business_unit_id, 1);
+    assert.equal(notification.dashboard_acknowledged, false);
+    assert.notEqual(notification.dashboard_event_version, cancellation.dashboard_event_version);
+
+    assert.equal(await create(2, otherActor), true);
+    const [, secondUnit] = await manual();
+    assert.equal(secondUnit.business_unit_id, 2);
+    await db.exec('set role authenticated');
+    await assert.rejects(ackManual(1, notification.dashboard_event_version, actor), /permission denied/);
+    await assert.rejects(ackManual(2, secondUnit.dashboard_event_version, actor), /permission denied/);
+    await db.exec('set role service_role');
+    assert.equal(await ack(db, notification.dashboard_event_version, 1, otherActor), false);
+    assert.equal(await ackManual(1, cancellation.dashboard_event_version, otherActor), false);
+    assert.equal(await ackManual(1, notification.dashboard_event_version, otherActor), true);
+    assert.equal(await ackManual(2, secondUnit.dashboard_event_version, actor), true);
+    assert.equal(await create(1, actor), true);
+    assert.equal((await manual())[0].dashboard_acknowledged, true);
+    assert.equal((await alert(db)).dashboard_acknowledged, false);
+    assert.equal(await ack(db, cancellation.dashboard_event_version), true);
+    await db.exec('reset role');
+    assert.equal((await receipts(db)).length, 3);
+    assert.deepEqual(await snapshot(db), before);
+  } finally {
+    await db.close();
+  }
+});
+
 const snapshot = async db => {
   const result = {};
   for (const table of ['bookings', 'google_calendar_import_staging', 'google_calendar_events', 'google_calendar_event_aliases']) {

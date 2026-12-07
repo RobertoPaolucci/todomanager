@@ -21,13 +21,14 @@ vm.runInNewContext(ts.transpileModule(readFileSync('components/NotificationCente
     if (name === 'next/link') return { default: 'a' };
     if (name === 'next/navigation') return { useRouter: () => ({ refresh() {} }) };
     if (name === '@/app/booking-cancellation-alert-actions') return {};
+    if (name === '@/app/manual-booking-notification-actions') return {};
     if (name === '@/lib/dashboard-alert-session') return { withDashboardAlertSession: action => action() };
     if (name === 'react' || name === 'react/jsx-runtime') return require(name);
     throw new Error(`Unexpected client dependency: ${name}`);
   },
 });
 
-async function render(rows, { viewError = false, bookingError = false } = {}) {
+async function render(rows, { viewError = false, bookingError = false, authorized = true } = {}) {
   const before = structuredClone(rows);
   let table;
   const query = {
@@ -38,11 +39,19 @@ async function render(rows, { viewError = false, bookingError = false } = {}) {
       return query;
     },
     not() { return query; },
+    eq(field, value) {
+      assert.equal(table, 'manual_booking_dashboard_alerts');
+      assert.equal(field, 'dashboard_acknowledged');
+      assert.equal(value, false);
+      return query;
+    },
     async order() {
       if ((table === 'booking_dashboard_alerts' && viewError) || (table === 'bookings' && bookingError)) {
         return { data: null, error: { message: 'Unavailable' } };
       }
-      return { data: structuredClone(rows).map(row => {
+      return { data: structuredClone(rows).filter(row => table === 'manual_booking_dashboard_alerts'
+        ? row.dashboard_manual && !row.dashboard_acknowledged
+        : !row.dashboard_manual).map(row => {
         if (table === 'bookings') {
           delete row.dashboard_event_version;
           delete row.dashboard_acknowledged;
@@ -57,9 +66,13 @@ async function render(rows, { viewError = false, bookingError = false } = {}) {
     require(name) {
       if (name === 'next/link') return { default: 'a' };
       if (name === '@/components/NotificationCenterList') return listModule.exports;
+      if (name === '@/lib/server-action-auth') return {
+        authorizeServerAction: async () => authorized ? { user: { id: 'operator' } } : { error: 'Access denied' },
+      };
       if (name === '@/lib/supabase-server') return {
         supabaseServer: { from(name) {
-          assert.ok(['bookings', 'booking_dashboard_alerts'].includes(name));
+          assert.ok(['bookings', 'booking_dashboard_alerts', 'manual_booking_dashboard_alerts'].includes(name));
+          if (name === 'manual_booking_dashboard_alerts') assert.ok(authorized);
           table = name;
           return query;
         } },
@@ -135,17 +148,36 @@ test('only stale cancellation shows empty state without changing notes', async (
   assert.ok(!html.includes('Prenotazione cancellata'));
 });
 
+test('manual notification shows booking details, direct link and shared read action', async () => {
+  const row = {
+    id: 81, customer_name: 'Cliente manuale', experience_name: 'Tour privato',
+    notes: 'Nuova prenotazione manuale', booking_date: '2026-12-06', booking_time: '10:30:00',
+    booking_reference: 'MAN-81', dashboard_manual: true, dashboard_acknowledged: false,
+    dashboard_event_version: `v1:${'b'.repeat(32)}`,
+  };
+  const html = await render([row]);
+  for (const value of ['Nuova prenotazione manuale', 'Cliente manuale', 'Tour privato',
+    '06/12/2026', '10:30', 'MAN-81', '/prenotazioni/81/modifica', 'Nascondi avviso']) {
+    assert.ok(html.includes(value), value);
+  }
+  assert.doesNotMatch(await render([{ ...row, dashboard_acknowledged: true }]), /MAN-81/);
+  const secondUnit = { ...row, id: 82, booking_reference: 'MAN-82', business_unit_id: 2 };
+  const bothUnits = [{ ...row, business_unit_id: 1 }, secondUnit];
+  assert.match(await render(bothUnits), /MAN-81[\s\S]*MAN-82|MAN-82[\s\S]*MAN-81/);
+  assert.doesNotMatch(await render(bothUnits, { authorized: false }), /MAN-8[12]/);
+});
+
 test('new booking cards open the list highlighting their own row IDs even with a shared booking reference', async () => {
   const rows = [
-    { id: 2106, customer_name: 'Cliente prima card', experience_name: 'Tour mattina' },
-    { id: 2107, customer_name: 'Cliente seconda card', experience_name: 'Tour pomeriggio' },
+    { id: 2107, customer_name: 'Cliente prima card', experience_name: 'Tour mattina' },
+    { id: 2106, customer_name: 'Cliente seconda card', experience_name: 'Tour pomeriggio' },
   ].map(row => ({ ...row, booking_reference: 'SHARED-REFERENCE',
     notes: '🟢 Nuova prenotazione', is_cancelled: false }));
   const html = await render(rows);
   const cards = [...html.matchAll(/<a\b[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g)];
   assert.equal(cards.length, 2);
   assert.deepEqual(cards.map(card => card[1]), [
-    '/prenotazioni?highlight=2106', '/prenotazioni?highlight=2107',
+    '/prenotazioni?highlight=2107', '/prenotazioni?highlight=2106',
   ]);
   for (const [index, card] of cards.entries()) {
     assert.ok(card[2].includes(rows[index].customer_name));

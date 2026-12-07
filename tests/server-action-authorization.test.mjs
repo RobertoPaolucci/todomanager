@@ -24,12 +24,14 @@ const inventory = {
   'app/import/google-calendar/actions.ts': ['importSelectedGoogleCalendarRows', 'ignoreSelectedGoogleCalendarRows', 'resetSelectedGoogleCalendarRows', 'restoreBookingFromImport', 'deleteBookingFromImport'],
   'app/booking-cancellation-alert-actions.ts': ['acknowledgeBookingCancellationAlert'],
   'app/google-calendar-alert-actions.ts': ['acknowledgeGoogleCalendarAlert'],
+  'app/manual-booking-notification-actions.ts': ['createManualBookingNotification', 'acknowledgeManualBookingNotification'],
 };
 const version = `v1:${'a'.repeat(32)}`;
 const user = { id: 'verified-operator', role: 'authenticated', is_anonymous: false };
 const { webcrypto } = nodeCrypto;
 
 function argsFor(name) {
+  if (name === 'createManualBookingNotification') return [1];
   if (name === 'recoverSupplierPayment') return [nodeCrypto.randomUUID()];
   if (name.startsWith('acknowledge')) return [1, version];
   if (name === 'saveMappingToCloud') return ['Tour', 1];
@@ -183,7 +185,7 @@ for (const [file, names] of Object.entries(inventory)) {
 }
 
 test('security inventory covers every exported Server Action and rejects unreviewed inline actions', () => {
-  assert.equal(Object.values(inventory).flat().length, 34);
+  assert.equal(Object.values(inventory).flat().length, 36);
   const found = {};
   function walk(dir) {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
