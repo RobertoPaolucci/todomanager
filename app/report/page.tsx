@@ -5,7 +5,19 @@ import SectionCard from "@/components/SectionCard";
 import { getBookingHistoryIdentity } from "@/lib/bokun-booking-identity";
 import { supabaseServer } from "@/lib/supabase-server";
 import type { QueryData } from "@supabase/supabase-js";
-import Link from "next/link";
+import ReportFilters from "./ReportFilters";
+
+const TODO_UNIT_ID = 2;
+const FMDQ_UNIT_ID = 1;
+const FMDQ_SUPPLIER_ID = 3;
+const FMDQ_CHANNEL_ID = 6;
+
+const companies = [
+  { value: "all", label: "Tutte le aziende" },
+  { value: "todointheworld", label: "ToDoInTheWorld" },
+  { value: "fmdq", label: "Fattoria Madonna della Querce" },
+  { value: "todo-no-fmdq", label: "ToDoInTheWorld senza Fattoria" },
+];
 
 const MONTHS = ["Gen", "Feb", "Mar", "Apr", "Mag", "Gio", "Lug", "Ago", "Set", "Ott", "Nov", "Dic"];
 
@@ -13,20 +25,20 @@ function formatEuro(value: number) {
   return new Intl.NumberFormat("it-IT", {
     style: "currency",
     currency: "EUR",
-    maximumFractionDigits: 0,
   }).format(value);
 }
 
 type PageProps = {
   searchParams: Promise<{
     year?: string;
+    company?: string;
   }>;
 };
 
 export default async function ReportPage({ searchParams }: PageProps) {
   const params = await searchParams;
   const currentYear = new Date().getFullYear().toString();
-  const selectedYear = params.year || currentYear;
+  const company = companies.find(({ value }) => value === params.company)?.value ?? "all";
 
   const pageSize = 1000;
   const bookingsQuery = () =>
@@ -94,6 +106,25 @@ export default async function ReportPage({ searchParams }: PageProps) {
     availableYears.unshift(currentYear);
   }
 
+  const selectedYear = params.year && /^\d{4}$/.test(params.year) ? params.year : currentYear;
+  if (!availableYears.includes(selectedYear)) availableYears.unshift(selectedYear);
+
+  const companyBookings = validBookings.filter((booking) => {
+    const unit = Number(booking.business_unit_id);
+    switch (company) {
+      case "todointheworld":
+        return unit === TODO_UNIT_ID;
+      case "fmdq":
+        return unit === FMDQ_UNIT_ID;
+      case "todo-no-fmdq":
+        return unit === TODO_UNIT_ID &&
+          Number(booking.supplier_id) !== FMDQ_SUPPLIER_ID &&
+          Number(booking.channel_id) !== FMDQ_CHANNEL_ID;
+      default:
+        return true;
+    }
+  });
+
   const chartYears = Array.from(
     new Set(
       validBookings
@@ -106,11 +137,11 @@ export default async function ReportPage({ searchParams }: PageProps) {
   const yearColors = ["bg-zinc-300", "bg-blue-500", "bg-emerald-500", "bg-amber-500"];
 
   const chartData = MONTHS.map((monthName, monthIndex) => {
-    const monthData: any = { month: monthName };
+    const monthData: { month: string } & Record<`count_${string}` | `pax_${string}`, number> = { month: monthName };
     const monthStr = String(monthIndex + 1).padStart(2, "0");
 
     displayChartYears.forEach((year) => {
-      const monthYearBookings = validBookings.filter((b) =>
+      const monthYearBookings = companyBookings.filter((b) =>
         b.booking_date?.startsWith(`${year}-${monthStr}`)
       );
       const count = monthYearBookings.length;
@@ -134,10 +165,11 @@ export default async function ReportPage({ searchParams }: PageProps) {
     1
   );
 
-  const yearBookings = validBookings.filter((b) => b.booking_date?.startsWith(selectedYear));
+  const yearBookings = companyBookings.filter((b) => b.booking_date?.startsWith(selectedYear));
 
   let totalRevenue = 0;
   let totalToYou = 0;
+  let totalSupplierCost = 0;
   let totalMargin = 0;
   let totalPax = 0;
 
@@ -152,6 +184,7 @@ export default async function ReportPage({ searchParams }: PageProps) {
 
     totalRevenue += revenue;
     totalToYou += net;
+    totalSupplierCost += Number(b.total_supplier_cost || 0);
     totalMargin += margin;
     totalPax += pax;
 
@@ -186,76 +219,67 @@ export default async function ReportPage({ searchParams }: PageProps) {
     .sort((a, b) => b[1].pax - a[1].pax)
     .slice(0, 5);
 
-  const marginPercentage = totalToYou > 0 ? ((totalMargin / totalToYou) * 100).toFixed(1) : "0.0";
+  const marginPercentage = totalToYou === 0
+    ? "—"
+    : (totalMargin / totalToYou).toLocaleString("it-IT", {
+        style: "percent", minimumFractionDigits: 1, maximumFractionDigits: 1,
+      });
+  const negative = totalMargin < 0;
+  const secondaryStats = [
+    { label: "Valore al pubblico", value: formatEuro(totalRevenue),
+      note: "Importo al pubblico registrato. Può non essere valorizzato per alcuni partner." },
+    { label: "Costi fornitori", value: formatEuro(totalSupplierCost) },
+    { label: "Partecipanti totali", value: totalPax.toLocaleString("it-IT"),
+      note: "Comprende partecipanti paganti e non paganti." },
+    { label: "Numero prenotazioni", value: yearBookings.length.toLocaleString("it-IT") },
+  ];
 
   return (
-    <main className="min-h-screen bg-zinc-50 p-6">
-      <div className="mx-auto grid max-w-7xl gap-6 lg:grid-cols-[260px_1fr]">
+    <main className="min-h-screen bg-zinc-50 p-3 sm:p-6">
+      <div className="mx-auto grid max-w-7xl grid-cols-1 gap-6 lg:grid-cols-[260px_minmax(0,1fr)]">
         <Sidebar />
 
-        <div className="space-y-6 pb-10">
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="min-w-0 space-y-6 pb-10">
+          <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
             <div>
               <h1 className="text-3xl font-bold text-zinc-900">Dashboard Report</h1>
               <p className="mt-1 text-sm text-zinc-500">Analisi e statistiche delle tue prenotazioni</p>
             </div>
-
-            <div className="flex items-center gap-3 rounded-xl border border-zinc-200 bg-white p-2 shadow-sm">
-              <span className="pl-2 text-sm font-bold text-zinc-500">Anno:</span>
-              <div className="flex gap-1">
-                {availableYears.map((year) => (
-                  <Link
-                    key={year}
-                    href={`/report?year=${year}`}
-                    className={`rounded-lg px-4 py-1.5 text-sm font-bold transition ${
-                      selectedYear === year
-                        ? "bg-zinc-900 text-white"
-                        : "text-zinc-600 hover:bg-zinc-100"
-                    }`}
-                  >
-                    {year}
-                  </Link>
-                ))}
-              </div>
-            </div>
+            <ReportFilters years={availableYears} year={selectedYear} companies={companies} company={company} />
           </div>
 
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="rounded-2xl border border-zinc-200 bg-white p-6 shadow-sm">
-              <p className="mb-2 text-xs font-bold uppercase tracking-wider text-zinc-500">Valore al pubblico – {selectedYear}</p>
-              <h3 className="text-3xl font-black text-zinc-900">{formatEuro(totalRevenue)}</h3>
-              <p className="mt-2 text-xs text-zinc-400">Importo al pubblico registrato. Può non essere valorizzato per alcuni partner.</p>
-            </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <section className="rounded-2xl border border-blue-200 bg-blue-50 p-5 text-blue-700 shadow-sm md:p-6">
+              <h2 className="text-sm font-bold uppercase tracking-wide">Ricavi spettanti – {selectedYear}</h2>
+              <p className="my-3 text-3xl font-black tracking-tight md:text-4xl xl:text-5xl">{formatEuro(totalToYou)}</p>
+              <p className="text-sm text-zinc-600">Ricavi al netto delle commissioni dei canali di vendita, prima dei costi dei fornitori.</p>
+            </section>
 
-            <div className="rounded-2xl border border-zinc-200 border-l-4 border-l-blue-500 bg-white p-6 shadow-sm">
-              <p className="mb-2 text-xs font-bold uppercase tracking-wider text-zinc-500">Ricavi spettanti – {selectedYear}</p>
-              <h3 className="text-3xl font-black text-blue-600">{formatEuro(totalToYou)}</h3>
-              <p className="mt-2 text-xs text-zinc-400">Importi spettanti per le prenotazioni, indipendentemente dallo stato del pagamento.</p>
-            </div>
-
-            <div className="rounded-2xl border border-zinc-200 border-l-4 border-l-green-500 bg-white p-6 shadow-sm">
-              <p className="mb-2 text-xs font-bold uppercase tracking-wider text-zinc-500">Margine sui fornitori – {selectedYear}</p>
-              <div className="flex items-baseline gap-2">
-                <h3 className="text-3xl font-black text-green-600">{formatEuro(totalMargin)}</h3>
-                <span className="rounded-lg bg-green-100 px-2 py-1 text-xs font-bold text-green-700">
-                  {marginPercentage}%
+            <section className={`rounded-2xl border p-5 shadow-sm md:p-6 ${negative
+              ? "border-red-200 bg-red-50 text-red-700"
+              : "border-green-200 bg-green-50 text-green-700"}`}>
+              <h2 className="text-sm font-bold uppercase tracking-wide">Margine su fornitori – {selectedYear}</h2>
+              <div className="my-3 flex flex-wrap items-center gap-2">
+                <p className="text-3xl font-black tracking-tight md:text-4xl xl:text-5xl">{formatEuro(totalMargin)}</p>
+                <span className="rounded-lg bg-white/80 px-2 py-1 text-xl font-bold">
+                  <span className="sr-only">Marginalità </span>{marginPercentage}
                 </span>
               </div>
-              <p className="mt-2 text-xs text-zinc-400">Ricavi spettanti meno costi fornitori registrati.</p>
-            </div>
-
-            <div className="rounded-2xl border border-zinc-200 border-l-4 border-l-amber-500 bg-white p-6 shadow-sm">
-              <p className="mb-2 text-xs font-bold uppercase tracking-wider text-zinc-500">Partecipanti totali – {selectedYear}</p>
-              <h3 className="text-3xl font-black text-amber-600">
-                {totalPax} <span className="text-lg text-amber-500/50">Pax</span>
-              </h3>
-              <p className="mt-2 text-xs text-zinc-400">
-                Comprende partecipanti paganti e non paganti. In {yearBookings.length} prenotazioni.
-              </p>
-            </div>
+              <p className="text-sm text-zinc-600">Ricavi spettanti meno i costi dei fornitori.</p>
+            </section>
           </div>
 
-          <div className="mt-8 flex items-center justify-between rounded-xl bg-zinc-900 p-4 text-white shadow-sm">
+          <div className="grid grid-cols-1 gap-3 min-[400px]:grid-cols-2 xl:grid-cols-4">
+            {secondaryStats.map(({ label, value, note }) => (
+              <section key={label} className="rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm">
+                <h2 className="text-xs font-bold uppercase tracking-wide text-zinc-500">{label}</h2>
+                <p className="mt-2 text-xl font-bold text-zinc-900 sm:text-2xl">{value}</p>
+                {note && <p className="mt-2 text-xs text-zinc-500">{note}</p>}
+              </section>
+            ))}
+          </div>
+
+          <div className="mt-8 flex flex-wrap items-center gap-3 justify-between rounded-xl bg-zinc-900 p-4 text-white shadow-sm">
             <div>
               <h2 className="font-bold">Analisi Comparativa Anno su Anno</h2>
               <p className="text-xs text-zinc-400">
@@ -263,7 +287,7 @@ export default async function ReportPage({ searchParams }: PageProps) {
                 Le presenze effettive possono differire.
               </p>
             </div>
-            <div className="flex items-center gap-4 rounded-lg bg-zinc-800 px-3 py-1.5">
+            <div className="flex flex-wrap items-center gap-4 rounded-lg bg-zinc-800 px-3 py-1.5">
               {displayChartYears.map((year, i) => (
                 <div key={year} className="flex items-center gap-2">
                   <div className={`h-3 w-3 rounded-full ${yearColors[i % yearColors.length]}`}></div>
