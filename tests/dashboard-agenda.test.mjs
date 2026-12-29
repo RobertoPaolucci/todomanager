@@ -62,16 +62,17 @@ test('dashboard consumes all pages, deduplicates and preserves agenda links, pax
     row(1006, '2026-09-26'));
   const ranges = [];
   const db = { from(table) {
+    let page = [];
     const query = { select() { return query; }, returns() { return query; }, order() { return query; }, gte() { return query; }, lt() { return query; },
       neq() { return query; }, not() { return query; }, eq() { return query; }, in() { return query; }, or() { return query; }, limit() { return query; },
-      range(from, to) { if (table === 'bookings') ranges.push([from, to]); return Promise.resolve({ data: table === 'bookings' ? rows.slice(from, to + 1) : [], error: null }); },
-      then(ok, fail) { return Promise.resolve({ data: [], error: null }).then(ok, fail); },
+      range(from, to) { if (table === 'bookings') ranges.push([from, to]); page = table === 'bookings' ? rows.slice(from, to + 1) : []; return query; },
+      then(ok, fail) { return Promise.resolve({ data: page, error: null }).then(ok, fail); },
     }; return query;
   } };
   class FixedDate extends Date { constructor(...args) { super(...(args.length ? args : ['2026-09-25T22:30:00Z'])); } }
   const Page = load('app/page.tsx', {
     'next/link': { default: 'a' }, '@/lib/supabase-server': { supabaseServer: db },
-    '@/lib/dashboard': { getDashboardStats: async () => ({ bookingsByChannel: [], channelStartDate: null }) },
+    '@/lib/dashboard': load('lib/dashboard.ts', { '@/lib/supabase-server': { supabaseServer: db } }),
     '@/components/AppShell': { default: ({ children }) => children },
     '@/components/SectionCard': { default: ({ title, children }) => createElement('section', null, createElement('h2', null, title), children) },
     '@/components/NotificationCenter': { default: () => null },
@@ -81,6 +82,7 @@ test('dashboard consumes all pages, deduplicates and preserves agenda links, pax
   const html = renderToStaticMarkup(await Page({ searchParams: Promise.resolve({}) }));
   const agenda = html.slice(html.indexOf('<h2>Agenda'));
   assert.deepEqual(ranges, [[0, 999], [1000, 1999]]);
+  assert.match(html, />VIATOR<\/span>\s*<span[^>]*>1004<\/span>/);
   assert.ok(agenda.includes('Agenda (Prossimi 3 giorni)'));
   assert.ok(agenda.indexOf('OGGI') < agenda.indexOf('DOMANI'));
   assert.ok(agenda.indexOf('DOMANI') < agenda.indexOf('DOPODOMANI'));

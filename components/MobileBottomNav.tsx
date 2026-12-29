@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import NavigationProgress from "./NavigationProgress";
 import { usePathname } from "next/navigation";
 
 const items = [
@@ -123,12 +124,13 @@ export default function MobileBottomNav() {
               <Link
                 key={item.href}
                 href={item.href}
-                className="flex flex-col items-center justify-end gap-1 text-zinc-900"
+                className="relative flex flex-col items-center justify-end gap-1 text-zinc-900"
               >
                 <span className="flex h-14 w-14 items-center justify-center rounded-full bg-zinc-900 text-white shadow-lg">
                   {item.icon}
                 </span>
                 <span className="text-[11px] font-bold">{item.label}</span>
+                <NavigationProgress />
               </Link>
             );
           }
@@ -137,7 +139,7 @@ export default function MobileBottomNav() {
             <Link
               key={item.href}
               href={item.href}
-              className={`flex min-h-[60px] flex-col items-center justify-center gap-1 rounded-xl px-1 text-center transition ${
+              className={`relative flex min-h-[60px] flex-col items-center justify-center gap-1 rounded-xl px-1 text-center transition ${
                 active ? "text-zinc-900" : "text-zinc-500"
               }`}
             >
@@ -151,6 +153,7 @@ export default function MobileBottomNav() {
               <span className={`text-[11px] font-medium ${active ? "font-bold" : ""}`}>
                 {item.label}
               </span>
+              <NavigationProgress />
             </Link>
           );
         })}

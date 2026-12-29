@@ -54,14 +54,6 @@ export async function getDashboardStats() {
   const activeBookings = Array.from(latestBookingByKey.values()).filter(
     (booking) => !booking.is_cancelled
   );
-  const channelStartDate = activeBookings.reduce<string | null>(
-    (earliest, booking) =>
-      booking.booking_date && (!earliest || booking.booking_date < earliest)
-        ? booking.booking_date
-        : earliest,
-    null
-  );
-
   const totals = safeBookings.reduce(
     (acc, booking) => {
       acc.totalCustomer += Number(booking.total_customer || 0);
@@ -76,6 +68,26 @@ export async function getDashboardStats() {
       totalSupplier: 0,
       totalMargin: 0,
     }
+  );
+
+  return { totals, ...summarizeChannels(activeBookings) };
+}
+
+type ChannelBooking = {
+  booking_date: string | null;
+  booking_source: string | null;
+  channel_id: number | null;
+  channels: { name: string | null } | { name: string | null }[] | null;
+};
+
+// Callers supply the latest non-cancelled version of each booking.
+export function summarizeChannels(activeBookings: readonly ChannelBooking[]) {
+  const channelStartDate = activeBookings.reduce<string | null>(
+    (earliest, booking) =>
+      booking.booking_date && (!earliest || booking.booking_date < earliest)
+        ? booking.booking_date
+        : earliest,
+    null
   );
 
   const bookingsByChannelMap = new Map<string, { key: string; channel: string; count: number }>();
@@ -98,9 +110,5 @@ export async function getDashboardStats() {
   const bookingsByChannel = Array.from(bookingsByChannelMap.values())
     .sort((a, b) => b.count - a.count);
 
-  return {
-    totals,
-    bookingsByChannel,
-    channelStartDate,
-  };
+  return { bookingsByChannel, channelStartDate };
 }

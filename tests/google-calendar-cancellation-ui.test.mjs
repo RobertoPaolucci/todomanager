@@ -62,15 +62,15 @@ function harness({ reconciled = true, reopened = false, past = false, receiptsUn
         if(name==="@/lib/supabase-server") return {supabaseServer:db};
         if(name==="@/lib/google-calendar-tuscan-escape") return tuscan;
         if(name==="@/lib/dashboard-agenda") return {buildDashboardAgenda:()=>[]};
-        if(name==="@/lib/dashboard") return {getDashboardStats:async()=>({bookingsByChannel:[],channelStartDate:null})};
+        if(name==="@/lib/dashboard") return load("lib/dashboard.ts");
         if(name==="@/lib/bokun-booking-identity") return {getBookingHistoryIdentity:row=>String(row.id)};
         if(name.includes("actions")) return new Proxy({},{get:()=>async()=>{throw Error("No action execution in UI test");}});
         if(name.startsWith("@/components/")) return {default:({children})=>jsx.jsx("div",{children})};
         throw Error(`Unexpected import ${name}`);
       }});
-    return mod.exports.default;
+    return mod.exports;
   }
-  return {stage,calls,tables,render:async file=>renderToStaticMarkup(await load(file)({searchParams:Promise.resolve({date})}))};
+  return {stage,calls,tables,render:async file=>renderToStaticMarkup(await load(file).default({searchParams:Promise.resolve({date})}))};
 }
 
 test("day history shows reconciled cancellation, real Google uncertainty and distinct active 2322/Francesco",async()=>{

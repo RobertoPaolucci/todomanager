@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import NavigationProgress from "./NavigationProgress";
 import { usePathname } from "next/navigation";
 import { supabase } from "@/lib/supabase";
 
@@ -86,7 +87,7 @@ export default function Sidebar() {
               key={link.href}
               href={link.href}
               aria-label={link.label}
-              className={`flex min-h-[56px] shrink-0 items-center justify-center whitespace-nowrap rounded-2xl px-6 text-[18px] font-semibold transition lg:min-h-0 lg:justify-start lg:whitespace-normal lg:rounded-xl lg:px-4 lg:py-3 lg:text-base ${
+              className={`relative flex min-h-[56px] shrink-0 items-center justify-center whitespace-nowrap rounded-2xl px-6 text-[18px] font-semibold transition lg:min-h-0 lg:justify-start lg:whitespace-normal lg:rounded-xl lg:px-4 lg:py-3 lg:text-base ${
                 isActive
                   ? "bg-zinc-900 text-white shadow-sm"
                   : "bg-zinc-50 text-zinc-700 hover:bg-zinc-100 hover:text-zinc-900 lg:bg-transparent"
@@ -99,6 +100,7 @@ export default function Sidebar() {
               <span className="hidden lg:inline">
                 {link.label}
               </span>
+              <NavigationProgress />
             </Link>
           );
         })}

@@ -6,7 +6,7 @@ import SectionCard from "@/components/SectionCard";
 import NotificationCenter from "@/components/NotificationCenter";
 import CognanelloAvailabilityNotifications from "@/components/CognanelloAvailabilityNotifications";
 import { buildDashboardAgenda } from "@/lib/dashboard-agenda";
-import { getDashboardStats } from "@/lib/dashboard";
+import { getDashboardStats, summarizeChannels } from "@/lib/dashboard";
 import { supabaseServer } from "@/lib/supabase-server";
 import { getBookingHistoryIdentity } from "@/lib/bokun-booking-identity";
 import GoogleCalendarAlertReadButton from "@/components/GoogleCalendarAlertReadButton";
@@ -285,6 +285,18 @@ type DashboardBookingForMatch = {
   is_cancelled: boolean | null;
 };
 
+type DashboardBooking = DashboardBookingForMatch & {
+  bokun_booking_reference: string | null;
+  business_unit_id: number | null;
+  booking_source: string | null;
+  channels: { name: string | null } | null;
+  customer_payment_status: string | null;
+  total_people: number | null;
+  experience_name: string | null;
+  total_to_you: number | string | null;
+  total_supplier_cost: number | string | null;
+};
+
 function normalizeTextForMatch(value: string | null | undefined) {
   return String(value ?? "")
     .normalize("NFD")
@@ -311,7 +323,7 @@ function emptyBusinessUnitTotals(): BusinessUnitTotals {
   };
 }
 
-function getBookingAmounts(row: any) {
+function getBookingAmounts(row: DashboardBooking) {
   const entrate = Number(row.total_to_you || 0);
   const spese = Number(row.total_supplier_cost || 0);
 
@@ -340,7 +352,7 @@ function getYearMonthFromBookingDate(value: string | null | undefined) {
 }
 
 function getBusinessUnitKey(
-  booking: any,
+  booking: DashboardBooking,
   businessUnitNameById: Map<number, string>
 ) {
   const businessUnitName = businessUnitNameById.get(
@@ -521,30 +533,39 @@ function isGoogleCalendarRowAlreadyManaged(
 }
 
 
-async function loadAllDashboardBookings() {
+async function loadAllDashboardBookings(includeChannels = true) {
   const pageSize = 1000;
-  const rows: any[] = [];
+  const rows: DashboardBooking[] = [];
 
   for (let from = 0; ; from += pageSize) {
     const { data, error } = await supabaseServer
       .from("bookings")
-      .select("*")
+      .select(includeChannels ? `
+        id, booking_date, booking_time, booking_reference, bokun_booking_reference,
+        business_unit_id, is_cancelled, channel_id, booking_source, channels(name),
+        customer_name, customer_payment_status, total_people, experience_id,
+        experience_name, total_to_you, total_supplier_cost
+      ` : "*")
       .order("id", { ascending: true })
-      .range(from, from + pageSize - 1);
+      .range(from, from + pageSize - 1)
+      .returns<DashboardBooking[]>();
 
     if (error) {
-      return { data: rows, error };
+      // A failed join must not hide the rest of the dashboard.
+      if (includeChannels) return loadAllDashboardBookings(false);
+      return { data: rows, error, includeChannels };
     }
 
     const page = data || [];
-    rows.push(...page);
+    if (includeChannels) rows.push(...page);
+    else rows.push(...page.map((row) => ({ ...row, channels: null })));
 
     if (page.length < pageSize) {
       break;
     }
   }
 
-  return { data: rows, error: null };
+  return { data: rows, error: null, includeChannels };
 }
 
 async function loadCanonicalAnnualPresence() {
@@ -590,35 +611,6 @@ export default async function Home({ searchParams }: PageProps) {
 
   const todayStr = today.toISOString().split("T")[0];
 
-  const { data: bookings, error } = await loadAllDashboardBookings();
-
-  if (error) {
-    console.error({ event: "dashboard_bookings_read_failed" });
-  }
-
-  const { data: canonicalPresenceData, error: canonicalPresenceError } =
-    await loadCanonicalAnnualPresence();
-
-  if (canonicalPresenceError) {
-    console.error({ event: "dashboard_calendar_presence_read_failed" });
-  }
-
-  const { data: businessUnitsData, error: businessUnitsError } =
-    await supabaseServer
-      .from("business_units")
-      .select("id, name")
-      .order("id", { ascending: true });
-
-  if (businessUnitsError) {
-    console.error({ event: "dashboard_business_units_read_failed" });
-  }
-
-  const businessUnitNameById = new Map<number, string>();
-
-  for (const unit of businessUnitsData || []) {
-    businessUnitNameById.set(Number(unit.id), String(unit.name || ""));
-  }
-
   const googleImportStatusesToShow = [
     "pending",
     "rolled_back",
@@ -641,20 +633,40 @@ export default async function Home({ searchParams }: PageProps) {
       .limit(200).returns<GoogleCalendarImportRow[]>();
   }
 
-  let { data: googleCalendarImportData, error: googleCalendarImportError } = await loadGoogleCalendarImports(true);
-  const readReceiptsUnavailable = Boolean(googleCalendarImportError);
-  if (readReceiptsUnavailable) {
-    // Before the prepared migration is applied, keep all existing alerts visible.
-    ({ data: googleCalendarImportData, error: googleCalendarImportError } = await loadGoogleCalendarImports(false));
+  async function loadAlerts() {
+    const result = await loadGoogleCalendarImports(true);
+    if (!result.error) return { ...result, readReceiptsUnavailable: false };
+    // Keep alerts visible on installations without read receipts.
+    const fallback = await loadGoogleCalendarImports(false);
+    return { ...fallback, readReceiptsUnavailable: true };
   }
 
-  if (googleCalendarImportError) {
-    console.error({ event: "dashboard_calendar_staging_read_failed" });
+  const [
+    { data: bookings, error, includeChannels },
+    { data: canonicalPresenceData, error: canonicalPresenceError },
+    { data: businessUnitsData, error: businessUnitsError },
+    { data: googleCalendarImportData, error: googleCalendarImportError, readReceiptsUnavailable },
+  ] = await Promise.all([
+    loadAllDashboardBookings(),
+    loadCanonicalAnnualPresence(),
+    supabaseServer.from("business_units").select("id, name").order("id", { ascending: true }),
+    loadAlerts(),
+  ]);
+
+  if (error) console.error({ event: "dashboard_bookings_read_failed" });
+  if (canonicalPresenceError) console.error({ event: "dashboard_calendar_presence_read_failed" });
+  if (businessUnitsError) console.error({ event: "dashboard_business_units_read_failed" });
+  if (googleCalendarImportError) console.error({ event: "dashboard_calendar_staging_read_failed" });
+
+  const businessUnitNameById = new Map<number, string>();
+
+  for (const unit of businessUnitsData || []) {
+    businessUnitNameById.set(Number(unit.id), String(unit.name || ""));
   }
 
   const allBookings = bookings || [];
 
-  const latestBookingByKey = new Map<string, any>();
+  const latestBookingByKey = new Map<string, DashboardBooking>();
 
   for (const booking of allBookings) {
     const reference = String(booking.booking_reference || "")
@@ -730,10 +742,12 @@ export default async function Home({ searchParams }: PageProps) {
   const currentRomeMonth = todayRomeParts[1];
   const currentRomeDay = todayRomeParts[2];
 
-  const channelStats = await getDashboardStats().catch(() => {
-    console.error({ event: "dashboard_channel_history_read_failed" });
-    return null;
-  });
+  const channelStats = includeChannels && !error
+    ? summarizeChannels(activeBookings.filter((booking) => !booking.is_cancelled))
+    : await getDashboardStats().catch(() => {
+        console.error({ event: "dashboard_channel_history_read_failed" });
+        return null;
+      });
   const bookingsByChannel = channelStats?.bookingsByChannel ?? [];
   const maxChannelCount = Math.max(...bookingsByChannel.map((c) => c.count), 1);
 
@@ -846,8 +860,7 @@ export default async function Home({ searchParams }: PageProps) {
     1
   );
 
-  const bookingsForGoogleCalendarMatch =
-    activeBookings as DashboardBookingForMatch[];
+  const bookingsForGoogleCalendarMatch = activeBookings;
 
   const bookingsByDateForGoogleCalendarMatch = new Map<
     string,
