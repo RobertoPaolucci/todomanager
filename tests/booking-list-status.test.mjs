@@ -8,7 +8,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
 const require = createRequire(import.meta.url);
-function harness(booking) {
+function harness(booking, userAgent = '') {
   const before = structuredClone(booking);
   const cache = new Map();
   function load(path) {
@@ -22,6 +22,10 @@ function harness(booking) {
       exports: loaded.exports, module: loaded, console, URLSearchParams,
       require(name) {
         if (['react', 'react/jsx-runtime'].includes(name)) return require(name);
+        if (name === 'next/headers') return { headers: async () => ({ get: () => userAgent }) };
+        if (name === '@/components/MobileBookingCard' && userAgent) {
+          return load('components/MobileBookingCard.tsx');
+        }
         if (name === 'next/link') return { default: 'a' };
         if (name.startsWith('@/lib/') && name !== '@/lib/supabase-server') return load(name.replace('@/', '') + '.ts');
         if (name === './actions' || name === '@/app/prenotazioni/actions') {
@@ -132,4 +136,18 @@ test('highlight identifies an exact historical row even when its reference is sh
   const html = await harness(rows).desktop({ past: 'true', highlight: '1' });
   const ids = [...html.matchAll(/<input\b[^>]*name="ids"[^>]*value="(\d+)"/g)].map(match => Number(match[1]));
   assert.deepEqual(ids, [1, 3, 2, 1, 3, 2]);
+});
+
+test('iPhone loads cards without the hidden table and can switch to the full table', async () => {
+  const h = harness({ id: 33, booking_date: '2027-05-01', customer_name: 'Test Mobile',
+    is_cancelled: false, booking_reference: 'TEST-33', notes: 'Prova' }, 'Mozilla/5.0 (iPhone; CPU iPhone OS)');
+  const cards = await h.desktop();
+  assert.doesNotMatch(cards, /<table/);
+  assert.match(cards, /Test Mobile/);
+  assert.match(cards, /view=table/);
+  assert.equal(cards.match(/name="ids"/g)?.length, 1);
+  const table = await h.desktop({ past: 'true', view: 'table' });
+  assert.match(table, /<table/);
+  assert.match(table, /Test Mobile/);
+  assert.equal(table.match(/name="ids"/g)?.length, 1);
 });

@@ -1,6 +1,7 @@
 export const dynamic = "force-dynamic";
 
 import Link from "next/link";
+import { headers } from "next/headers";
 import AppShell from "@/components/AppShell";
 import SectionCard from "@/components/SectionCard";
 import MobileBookingCard from "@/components/MobileBookingCard";
@@ -56,6 +57,7 @@ type PageProps = {
     bu?: string;
     venue?: string;
     dates?: string;
+    view?: string;
   }>;
 };
 
@@ -251,14 +253,25 @@ function historyGroupHasAlert(group: { latest: any; versions: any[] }) {
   );
 }
 
-async function loadAllBookings() {
+// Group and filter the entire history before choosing the visible versions.
+// The phone list only needs these fields for grouping, search, sorting and cards.
+const phoneColumns = `
+  id, booking_date, booking_time, booking_created_at, booking_reference,
+  bokun_booking_reference, business_unit_id, supplier_id, is_cancelled, was_modified,
+  customer_name, customer_phone, customer_email, experience_name, booking_source,
+  adults, children, infants, non_paying_adults, total_people, notes, total_customer,
+  total_supplier_cost, supplier_amount_paid, customer_payment_status, supplier_payment_status,
+  suppliers(id, name, phone), channels(name)
+`;
+
+async function loadAllBookings(cardsOnly: boolean) {
   const pageSize = 1000;
   const rows: any[] = [];
 
   for (let from = 0; ; from += pageSize) {
     const { data, error } = await supabaseServer
       .from("bookings")
-      .select("*, suppliers(id, name, phone), channels(name)")
+      .select(cardsOnly ? phoneColumns : "*, suppliers(id, name, phone), channels(name)")
       .order("id", { ascending: true })
       .range(from, from + pageSize - 1);
 
@@ -278,7 +291,9 @@ async function loadAllBookings() {
 }
 
 export default async function PrenotazioniPage({ searchParams }: PageProps) {
-  const params = await searchParams;
+  const [params, requestHeaders] = await Promise.all([searchParams, headers()]);
+  const iphone = /\biPhone\b/i.test(requestHeaders.get("user-agent") ?? "");
+  const cardsOnly = iphone && params.view !== "table";
   const q = String(params.q || "").trim();
   const sort = params.sort || "booking_date";
   const dir = params.dir || "asc";
@@ -317,7 +332,7 @@ export default async function PrenotazioniPage({ searchParams }: PageProps) {
     .split("T")[0];
 
   const [bookingsRes, internalRulesRes, businessUnitsRes] = await Promise.all([
-    loadAllBookings(),
+    loadAllBookings(cardsOnly),
     supabaseServer
       .from("business_unit_internal_suppliers")
       .select("business_unit_id, supplier_id"),
@@ -474,6 +489,7 @@ export default async function PrenotazioniPage({ searchParams }: PageProps) {
   ) => {
     const sp = new URLSearchParams();
 
+    if (iphone && !cardsOnly) sp.set("view", "table");
     if (q) sp.set("q", q);
     if (sort) sp.set("sort", sort);
     if (dir) sp.set("dir", dir);
@@ -558,6 +574,7 @@ export default async function PrenotazioniPage({ searchParams }: PageProps) {
         <SectionCard title="Ricerca e Filtri">
           <div className="space-y-4">
             <form method="GET" className="space-y-3">
+              {iphone && !cardsOnly && <input type="hidden" name="view" value="table" />}
               <input type="hidden" name="sort" value={sort} />
               <input type="hidden" name="dir" value={dir} />
               {showPast && <input type="hidden" name="past" value="true" />}
@@ -786,7 +803,17 @@ export default async function PrenotazioniPage({ searchParams }: PageProps) {
               </div>
             </div>
 
-            <div className="space-y-3 md:hidden">
+            {iphone && (
+              <Link
+                href={buildQuery({ view: cardsOnly ? "table" : null })}
+                prefetch={false}
+                className="mb-3 inline-flex min-h-11 items-center text-sm font-semibold underline"
+              >
+                {cardsOnly ? "Mostra tabella" : "Mostra schede"}
+              </Link>
+            )}
+            {(!iphone || cardsOnly) && (
+            <div className={cardsOnly ? "space-y-3" : "space-y-3 md:hidden"}>
               {allBookings.map((booking) => {
                 const isCancelled = booking.is_cancelled === true;
                 const isOldHistory = booking._is_history_old === true;
@@ -838,7 +865,35 @@ export default async function PrenotazioniPage({ searchParams }: PageProps) {
                     </label>
 
                     <MobileBookingCard
-                      booking={booking}
+                      booking={{
+                        id: booking.id,
+                        is_cancelled: booking.is_cancelled,
+                        was_modified: booking.was_modified,
+                        _business_unit_code: booking._business_unit_code,
+                        _is_internal_supplier: booking._is_internal_supplier,
+                        channels: booking.channels,
+                        booking_source: booking.booking_source,
+                        customer_payment_status: booking.customer_payment_status,
+                        total_supplier_cost: booking.total_supplier_cost,
+                        supplier_amount_paid: booking.supplier_amount_paid,
+                        supplier_payment_status: booking.supplier_payment_status,
+                        adults: booking.adults,
+                        children: booking.children,
+                        non_paying_adults: booking.non_paying_adults,
+                        infants: booking.infants,
+                        total_people: booking.total_people,
+                        booking_date: booking.booking_date,
+                        booking_time: booking.booking_time,
+                        booking_reference: booking.booking_reference,
+                        customer_name: booking.customer_name,
+                        suppliers: booking.suppliers,
+                        customer_phone: booking.customer_phone,
+                        notes: booking.notes,
+                        booking_created_at: booking.booking_created_at,
+                        total_customer: booking.total_customer,
+                        bokun_booking_reference: booking.bokun_booking_reference,
+                        experience_name: booking.experience_name,
+                      }}
                       highlightId={highlightId}
                       todayStr={todayStr}
                       tomorrowStr={tomorrowStr}
@@ -855,7 +910,9 @@ export default async function PrenotazioniPage({ searchParams }: PageProps) {
             </div>
 
 
-            <div className="hidden overflow-x-auto rounded-2xl md:block">
+            )}
+            {!cardsOnly && (
+            <div className={iphone ? "overflow-x-auto rounded-2xl" : "hidden overflow-x-auto rounded-2xl md:block"}>
               <table className="min-w-[1520px] text-left text-sm xl:min-w-full">
                 <colgroup>
                   <col className="w-[55px]" />
@@ -1370,6 +1427,7 @@ export default async function PrenotazioniPage({ searchParams }: PageProps) {
                 </tbody>
               </table>
             </div>
+            )}
 
 
             <div className="mt-4">

@@ -6,20 +6,22 @@ import { cancelBooking, clearAlert } from "@/app/prenotazioni/actions";
 import { getBookingDisplayNotes } from "@/lib/booking-display-notes";
 import { getCognanelloExperienceLine } from "@/lib/supplier-whatsapp";
 
+const euroFormatter = new Intl.NumberFormat("it-IT", {
+  style: "currency",
+  currency: "EUR",
+});
+const dateFormatter = new Intl.DateTimeFormat("it-IT", {
+  day: "2-digit",
+  month: "2-digit",
+  year: "numeric",
+});
+
 function formatEuro(value: number) {
-  return new Intl.NumberFormat("it-IT", {
-    style: "currency",
-    currency: "EUR",
-  }).format(value);
+  return euroFormatter.format(value);
 }
 
 function formatDate(value: string | null) {
-  if (!value) return "-";
-  return new Intl.DateTimeFormat("it-IT", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-  }).format(new Date(value));
+  return value ? dateFormatter.format(new Date(value)) : "-";
 }
 
 function getBusinessUnitLabel(code: string | null | undefined) {
@@ -370,6 +372,7 @@ export default function MobileBookingCard({
 
         <div className="grid grid-cols-3 gap-2 border-t border-zinc-100 pt-3">
           <Link
+            prefetch={false}
             href={`/prenotazioni/${booking.id}/modifica?returnTo=/prenotazioni`}
             className="flex min-h-10 items-center justify-center rounded-xl border border-zinc-300 bg-white px-2 py-2 text-[14px] font-bold text-zinc-700 shadow-sm hover:bg-zinc-100"
           >

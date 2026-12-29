@@ -41,6 +41,7 @@ function load(file, booking) {
     return query;
   } };
   const requireMock = name => {
+    if (name === 'next/headers') return { headers: async () => ({ get: () => '' }) };
     if (name === 'react/jsx-runtime') {
       const element = (type, props) => ({ type, props });
       return { jsx: element, jsxs: element, Fragment: 'fragment' };
