@@ -1054,7 +1054,7 @@ export default async function Home({ searchParams }: PageProps) {
       <div className="grid items-start gap-4 lg:grid-cols-[1fr_360px] lg:gap-6">
         <div className="contents md:block md:space-y-6">
           <div className="order-3 mx-auto flex w-full max-w-md items-center justify-between rounded-2xl border border-zinc-200 bg-white p-2 shadow-sm md:order-none">
-            <Link
+            <Link prefetch={false}
               href={`/?m=${prevMonth}&y=${prevYear}`}
               className="flex h-11 w-11 items-center justify-center rounded-xl transition hover:bg-zinc-100"
               aria-label="Mese precedente"
@@ -1073,7 +1073,7 @@ export default async function Home({ searchParams }: PageProps) {
               </p>
             </div>
 
-            <Link
+            <Link prefetch={false}
               href={`/?m=${nextMonth}&y=${nextYear}`}
               className="flex h-11 w-11 items-center justify-center rounded-xl transition hover:bg-zinc-100"
               aria-label="Mese successivo"
@@ -1646,7 +1646,7 @@ export default async function Home({ searchParams }: PageProps) {
                     </div>
                   </div>
 
-                  <Link
+                  <Link prefetch={false}
                     href="/import/google-calendar?excludeHorseback=1"
                     className="shrink-0 rounded-xl bg-amber-600 px-3 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-amber-700"
                   >
@@ -1706,7 +1706,7 @@ export default async function Home({ searchParams }: PageProps) {
                         </div>
 
                         <div className="mt-2 flex flex-wrap items-start gap-2">
-                          <Link
+                          <Link prefetch={false}
                             href={importDateHref}
                             className="inline-flex rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-[11px] font-bold text-zinc-800 shadow-sm transition hover:bg-zinc-100"
                           >
@@ -1721,7 +1721,7 @@ export default async function Home({ searchParams }: PageProps) {
                   })}
 
                   {googleCalendarImports.length > 8 ? (
-                    <Link
+                    <Link prefetch={false}
                       href={
                         showAllGoogleCalendarImports
                           ? showFirstGoogleCalendarHref
@@ -1778,7 +1778,7 @@ export default async function Home({ searchParams }: PageProps) {
                                   </div>
                                 </div>
 
-                                <Link
+                                <Link prefetch={false}
                                   href={`/prenotazioni/${booking.id}/modifica`}
                                   className={`rounded-lg px-2.5 py-1 text-[10px] font-bold uppercase ${
                                     booking.customer_payment_status === "paid"
@@ -1793,7 +1793,7 @@ export default async function Home({ searchParams }: PageProps) {
                               </div>
 
                               <div className="mt-3 space-y-1">
-                                <Link
+                                <Link prefetch={false}
                                   href={`/prenotazioni?highlight=${booking.id}`}
                                   className="block text-sm font-bold text-zinc-900"
                                 >
@@ -1856,7 +1856,7 @@ export default async function Home({ searchParams }: PageProps) {
 
                                   <td className="py-3 pr-2 align-top">
                                     <div className="flex min-w-0 flex-col">
-                                      <Link
+                                      <Link prefetch={false}
                                         href={`/prenotazioni?highlight=${booking.id}`}
                                         className="truncate text-[13px] font-bold text-zinc-900 hover:underline"
                                       >
@@ -1873,7 +1873,7 @@ export default async function Home({ searchParams }: PageProps) {
                                   </td>
 
                                   <td className="py-3 text-right align-top">
-                                    <Link
+                                    <Link prefetch={false}
                                       href={`/prenotazioni/${booking.id}/modifica`}
                                       className={`inline-block rounded-lg px-2 py-1 text-[9px] font-bold uppercase transition hover:scale-105 ${
                                         booking.customer_payment_status === "paid"

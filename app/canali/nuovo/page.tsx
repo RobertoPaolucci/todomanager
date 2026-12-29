@@ -8,7 +8,7 @@ export default function NuovoCanalePage() {
     <AppShell title="Nuovo canale">
       <div className="space-y-6">
         <div>
-          <Link
+          <Link prefetch={false}
             href="/canali"
             className="text-sm font-medium text-zinc-600 hover:text-zinc-900"
           >

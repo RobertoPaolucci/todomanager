@@ -83,7 +83,7 @@ export default function Sidebar() {
               : pathname.startsWith(link.href);
 
           return (
-            <Link
+            <Link prefetch={false}
               key={link.href}
               href={link.href}
               aria-label={link.label}

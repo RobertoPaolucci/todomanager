@@ -23,7 +23,7 @@ export default async function EsperienzePage() {
       subtitle="Gestione esperienze e fornitori"
     >
       <div className="flex items-center justify-end">
-        <Link
+        <Link prefetch={false}
           href="/esperienze/nuova"
           className="rounded-xl bg-zinc-900 px-4 py-3 text-sm font-medium text-white transition hover:bg-zinc-700"
         >
@@ -105,14 +105,14 @@ export default async function EsperienzePage() {
 
                       <td className="py-3 pr-4 text-right">
                         <div className="flex justify-end gap-2">
-                          <Link
+                          <Link prefetch={false}
                             href={`/esperienze/${experience.id}/prezzi`}
                             className="rounded-lg border border-blue-300 px-3 py-2 text-xs font-medium text-blue-700 hover:bg-blue-50 transition"
                           >
                             Prezzi
                           </Link>
 
-                          <Link
+                          <Link prefetch={false}
                             href={`/esperienze/${experience.id}/modifica`}
                             className="rounded-lg border border-zinc-300 px-3 py-2 text-xs font-medium text-zinc-700 hover:bg-zinc-100 transition"
                           >

@@ -84,7 +84,7 @@ export default async function PrezziEsperienzaPage({ params, searchParams }: Pag
     <AppShell title="Prezzi canali" subtitle={experience?.name ?? ""}>
       <div className="w-full xl:w-[1250px] xl:max-w-[calc(100vw-340px)]">
         <div className="mb-4 flex items-center justify-end">
-          <Link
+          <Link prefetch={false}
             href="/esperienze"
             className="rounded-xl border border-zinc-300 px-4 py-3 text-sm font-medium text-zinc-700 transition hover:bg-zinc-100"
           >

@@ -439,7 +439,7 @@ export default async function DisponibilitaCavalliPage({
         {/* CALENDARIO SOLO LETTURA */}
         <div className="rounded-3xl border border-zinc-200 bg-white p-4 shadow-sm sm:p-6">
           <div className="mb-4 flex items-center justify-between gap-3">
-            <Link
+            <Link prefetch={false}
               href={`/disponibilita-cavalli?month=${previousMonth}`}
               className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-zinc-300 bg-white text-2xl font-bold text-zinc-900 transition hover:bg-zinc-50"
               aria-label="Mese precedente"
@@ -451,7 +451,7 @@ export default async function DisponibilitaCavalliPage({
               {getMonthLabel(month)}
             </h2>
 
-            <Link
+            <Link prefetch={false}
               href={`/disponibilita-cavalli?month=${nextMonth}`}
               className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-zinc-300 bg-white text-2xl font-bold text-zinc-900 transition hover:bg-zinc-50"
               aria-label="Mese successivo"

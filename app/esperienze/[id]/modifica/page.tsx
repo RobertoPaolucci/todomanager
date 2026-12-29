@@ -66,7 +66,7 @@ export default async function ModificaEsperienzaPage({ params }: PageProps) {
       subtitle="Aggiorna i dettagli, il costo e la business unit dell'esperienza"
     >
       <div className="mb-4 flex items-center justify-end">
-        <Link
+        <Link prefetch={false}
           href="/esperienze"
           className="rounded-xl border border-zinc-300 px-4 py-3 text-sm font-medium text-zinc-700 transition hover:bg-zinc-100"
         >

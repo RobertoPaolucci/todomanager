@@ -349,7 +349,7 @@ export default async function DettaglioPagamentiFornitorePage({
           <div className="flex flex-col gap-4 xl:flex-row xl:items-start xl:justify-between">
             <div>
               <div className="mb-2">
-                <Link
+                <Link prefetch={false}
                   href="/pagamenti"
                   className="text-sm font-medium text-zinc-500 transition hover:text-zinc-800"
                 >
@@ -407,7 +407,7 @@ export default async function DettaglioPagamentiFornitorePage({
                   </span>
                 </div>
               ) : canRegisterPayment ? (
-                <Link
+                <Link prefetch={false}
                   href={payHref}
                   className="group min-w-[160px] flex-1 cursor-pointer rounded-xl border border-red-200 bg-red-50 px-6 py-4 text-right shadow-sm transition hover:border-red-300 hover:bg-red-100"
                 >
@@ -540,7 +540,7 @@ export default async function DettaglioPagamentiFornitorePage({
 
                     <div className="flex items-center gap-2">
                       {q && (
-                        <Link
+                        <Link prefetch={false}
                           href={`/pagamenti/${supplierId}`}
                           className="inline-flex min-h-11 items-center rounded-xl px-2 text-sm font-medium text-zinc-500 hover:text-zinc-800 hover:underline"
                         >
@@ -655,7 +655,7 @@ export default async function DettaglioPagamentiFornitorePage({
                           </td>
 
                           <td className="py-4 pr-4 text-right">
-                            <Link
+                            <Link prefetch={false}
                               href={`/prenotazioni/${booking.id}/modifica?viewOnly=true&returnTo=${encodeURIComponent(
                                 returnToPath
                               )}`}
@@ -849,7 +849,7 @@ export default async function DettaglioPagamentiFornitorePage({
               </div>
 
               <div className="mt-2 flex justify-end gap-3 border-t border-zinc-100 pt-4">
-                <Link
+                <Link prefetch={false}
                   href={cancelModalHref}
                   className="flex items-center rounded-xl border border-zinc-300 px-5 py-3 text-sm font-medium text-zinc-700 transition hover:bg-zinc-50"
                 >

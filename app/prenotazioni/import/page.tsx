@@ -108,10 +108,10 @@ export default function ImportPage() {
       <div className="max-w-4xl pb-10">
         
         <div className="flex gap-8 border-b border-zinc-200 mb-8">
-          <Link href="/prenotazioni/import" className="border-b-2 border-zinc-900 py-3 text-sm font-bold text-zinc-900">
+          <Link prefetch={false} href="/prenotazioni/import" className="border-b-2 border-zinc-900 py-3 text-sm font-bold text-zinc-900">
             📥 Importa Storico (Bokun/GYG)
           </Link>
-          <Link href="/prenotazioni/riconciliazione" className="py-3 text-sm font-medium text-zinc-500 hover:text-zinc-800 transition">
+          <Link prefetch={false} href="/prenotazioni/riconciliazione" className="py-3 text-sm font-medium text-zinc-500 hover:text-zinc-800 transition">
             ✅ Riconcilia Pagamenti OTA
           </Link>
         </div>
@@ -199,7 +199,7 @@ export default function ImportPage() {
 
               <div className="mt-6 flex gap-3">
                 <button onClick={() => setStatus(null)} className="flex-1 rounded-xl border-2 border-zinc-200 py-4 font-bold text-zinc-700 hover:bg-zinc-50 transition">Nuovo caricamento</button>
-                <Link href="/prenotazioni" className="flex-1 text-center py-4 rounded-xl bg-zinc-900 font-bold text-white hover:bg-zinc-700 shadow-md">Vedi prenotazioni</Link>
+                <Link prefetch={false} href="/prenotazioni" className="flex-1 text-center py-4 rounded-xl bg-zinc-900 font-bold text-white hover:bg-zinc-700 shadow-md">Vedi prenotazioni</Link>
               </div>
             </div>
           )}

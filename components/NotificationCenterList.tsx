@@ -117,7 +117,7 @@ export default function NotificationCenterList({ initialAlerts, loadError }: {
           return (
             <div key={`${alert.id}:${alert.dashboard_event_version ?? "other"}`}
               className={`rounded-lg border p-3 ${bgClass}`}>
-              <Link
+              <Link prefetch={false}
                 href={alert.dashboard_manual ? `/prenotazioni/${alert.id}/modifica` : `/prenotazioni?highlight=${alert.id}`}
                 className="block rounded-lg transition hover:shadow-md"
               >

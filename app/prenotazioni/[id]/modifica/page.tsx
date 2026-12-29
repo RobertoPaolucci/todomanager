@@ -71,7 +71,7 @@ export default async function ModificaPrenotazionePage({
             </p>
 
             <div className="mt-6">
-              <Link
+              <Link prefetch={false}
                 href="/prenotazioni"
                 className="inline-flex items-center rounded-xl bg-zinc-900 px-4 py-3 text-sm font-bold text-white hover:bg-zinc-700"
               >
@@ -106,7 +106,7 @@ export default async function ModificaPrenotazionePage({
             </p>
 
             <div className="mt-6">
-              <Link
+              <Link prefetch={false}
                 href="/prenotazioni"
                 className="inline-flex items-center rounded-xl bg-zinc-900 px-4 py-3 text-sm font-bold text-white hover:bg-zinc-700"
               >
@@ -172,7 +172,7 @@ export default async function ModificaPrenotazionePage({
                 </p>
               </div>
 
-              <Link
+              <Link prefetch={false}
                 href={returnTo}
                 className="inline-flex min-h-11 items-center justify-center rounded-xl border border-amber-300 bg-white px-4 py-3 text-sm font-bold text-amber-900 shadow-sm transition hover:bg-amber-100"
               >
@@ -266,7 +266,7 @@ export default async function ModificaPrenotazionePage({
               </div>
 
               <div className="flex flex-wrap gap-2">
-                <Link
+                <Link prefetch={false}
                   href={returnTo}
                   className="inline-flex min-h-11 items-center justify-center rounded-xl border border-zinc-300 bg-white px-4 py-3 text-sm font-bold text-zinc-700 shadow-sm transition hover:bg-zinc-100"
                 >

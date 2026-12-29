@@ -30,7 +30,7 @@ export default async function CanaliPage() {
               </p>
             </div>
 
-            <Link
+            <Link prefetch={false}
               href="/canali/nuovo"
               className="inline-flex items-center justify-center rounded-xl bg-zinc-900 px-5 py-3 text-sm font-medium text-white shadow-sm transition hover:bg-zinc-700"
             >
@@ -68,7 +68,7 @@ export default async function CanaliPage() {
                       </td>
                       <td className="py-4 pr-4 text-right">
                         <div className="flex items-center justify-end gap-2">
-                          <Link
+                          <Link prefetch={false}
                             href={`/canali/${c.id}/modifica`}
                             className="rounded-lg border border-zinc-300 bg-white px-3 py-2 text-[11px] font-medium text-zinc-700 shadow-sm transition hover:bg-zinc-100"
                           >

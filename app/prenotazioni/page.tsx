@@ -555,14 +555,14 @@ export default async function PrenotazioniPage({ searchParams }: PageProps) {
           </div>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:flex lg:gap-3">
-            <Link
+            <Link prefetch={false}
               href="/prenotazioni/import"
               className="flex min-h-11 items-center justify-center gap-2 rounded-xl border-2 border-zinc-200 bg-white px-4 py-2.5 text-base font-bold text-zinc-700 shadow-sm transition hover:border-zinc-300 hover:bg-zinc-50 sm:text-sm"
             >
               ⚙️ Strumenti Dati
             </Link>
 
-            <Link
+            <Link prefetch={false}
               href="/prenotazioni/nuova"
               className="flex min-h-11 items-center justify-center gap-2 rounded-xl bg-zinc-900 px-4 py-2.5 text-base font-bold text-white shadow-sm transition hover:bg-zinc-700 sm:text-sm"
             >
@@ -622,7 +622,7 @@ export default async function PrenotazioniPage({ searchParams }: PageProps) {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
-                  <Link
+                  <Link prefetch={false}
                     href={buildQuery({
                       bu: isFmdqFilterActive ? null : "fmdq",
                     })}
@@ -635,7 +635,7 @@ export default async function PrenotazioniPage({ searchParams }: PageProps) {
                     {isFmdqFilterActive ? "Canale FMDQ ✓" : "Canale FMDQ"}
                   </Link>
 
-                  <Link
+                  <Link prefetch={false}
                     href={buildQuery({
                       venue: isFmdqVenueFilterActive ? null : "fmdq",
                     })}
@@ -648,7 +648,7 @@ export default async function PrenotazioniPage({ searchParams }: PageProps) {
                     {isFmdqVenueFilterActive ? "In Fattoria ✓" : "In Fattoria"}
                   </Link>
 
-                  <Link
+                  <Link prefetch={false}
                     href={buildQuery({
                       past: showPast ? null : "true",
                       from: null,
@@ -677,7 +677,7 @@ export default async function PrenotazioniPage({ searchParams }: PageProps) {
                     businessUnitFilter ||
                     venueFilter ||
                     isSpecificDatesFilterActive) && (
-                    <Link
+                    <Link prefetch={false}
                       href="/prenotazioni"
                       className="inline-flex min-h-11 items-center rounded-xl px-2 text-base font-medium text-zinc-500 hover:text-zinc-800 hover:underline sm:text-sm"
                     >
@@ -702,7 +702,7 @@ export default async function PrenotazioniPage({ searchParams }: PageProps) {
                 />
 
                 <div className="flex gap-2 overflow-x-auto pb-1 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                  <Link
+                  <Link prefetch={false}
                     href={buildQuery({
                       from: todayStr,
                       to: todayStr,
@@ -714,7 +714,7 @@ export default async function PrenotazioniPage({ searchParams }: PageProps) {
                     Oggi
                   </Link>
 
-                  <Link
+                  <Link prefetch={false}
                     href={buildQuery({
                       from: tomorrowStr,
                       to: tomorrowStr,
@@ -726,7 +726,7 @@ export default async function PrenotazioniPage({ searchParams }: PageProps) {
                     Domani
                   </Link>
 
-                  <Link
+                  <Link prefetch={false}
                     href={buildQuery({
                       from: firstDayMonth,
                       to: lastDayMonth,
@@ -738,7 +738,7 @@ export default async function PrenotazioniPage({ searchParams }: PageProps) {
                     Questo Mese
                   </Link>
 
-                  <Link
+                  <Link prefetch={false}
                     href={buildQuery({
                       from: "2026-01-01",
                       to: "2026-12-31",
@@ -930,7 +930,7 @@ export default async function PrenotazioniPage({ searchParams }: PageProps) {
                   <tr>
                     <th className="py-3 pr-4">Sel.</th>
                     <th className="cursor-pointer py-3 pr-4 transition hover:text-zinc-900">
-                      <Link
+                      <Link prefetch={false}
                         href={buildSortUrl("booking_date")}
                         className="flex items-center"
                       >
@@ -938,7 +938,7 @@ export default async function PrenotazioniPage({ searchParams }: PageProps) {
                       </Link>
                     </th>
                     <th className="cursor-pointer py-3 pr-4 transition hover:text-zinc-900">
-                      <Link
+                      <Link prefetch={false}
                         href={buildSortUrl("customer_name")}
                         className="flex items-center"
                       >
@@ -946,7 +946,7 @@ export default async function PrenotazioniPage({ searchParams }: PageProps) {
                       </Link>
                     </th>
                     <th className="cursor-pointer py-3 pr-4 transition hover:text-zinc-900">
-                      <Link
+                      <Link prefetch={false}
                         href={buildSortUrl("booking_source")}
                         className="flex items-center"
                       >
@@ -1364,7 +1364,7 @@ export default async function PrenotazioniPage({ searchParams }: PageProps) {
                             </span>
                           ) : (
                             <div className="flex items-center justify-end gap-2">
-                              <Link
+                              <Link prefetch={false}
                                 href={`/prenotazioni/${booking.id}/modifica?returnTo=/prenotazioni`}
                                 className="rounded-lg border border-zinc-300 bg-white px-3 py-2 text-[11px] font-medium text-zinc-700 shadow-sm hover:bg-zinc-100"
                               >

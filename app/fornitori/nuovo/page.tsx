@@ -10,7 +10,7 @@ export default function NuovoFornitorePage() {
       subtitle="Crea un nuovo fornitore o partner"
     >
       <div className="mb-4 flex items-center justify-end">
-        <Link
+        <Link prefetch={false}
           href="/fornitori"
           className="rounded-xl border border-zinc-300 px-4 py-3 text-sm font-medium text-zinc-700 transition hover:bg-zinc-100"
         >

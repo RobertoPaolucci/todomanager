@@ -213,7 +213,7 @@ export default async function PagamentiPage() {
                       className="group cursor-pointer border-b border-zinc-100 transition hover:bg-zinc-50"
                     >
                       <td className="py-4 pr-4 font-medium text-zinc-900 group-hover:text-blue-600">
-                        <Link
+                        <Link prefetch={false}
                           href={`/pagamenti/${supplier.id}`}
                           className="flex w-full items-center gap-2"
                         >
@@ -234,7 +234,7 @@ export default async function PagamentiPage() {
                       </td>
 
                       <td className="py-4 pr-4 text-center">
-                        <Link
+                        <Link prefetch={false}
                           href={`/pagamenti/${supplier.id}`}
                           className="block w-full text-zinc-500"
                         >
@@ -243,7 +243,7 @@ export default async function PagamentiPage() {
                       </td>
 
                       <td className="py-4 pr-4 text-right text-zinc-500">
-                        <Link
+                        <Link prefetch={false}
                           href={`/pagamenti/${supplier.id}`}
                           className="block w-full"
                         >
@@ -252,7 +252,7 @@ export default async function PagamentiPage() {
                       </td>
 
                       <td className="py-4 pr-4 text-right font-medium text-green-700">
-                        <Link
+                        <Link prefetch={false}
                           href={`/pagamenti/${supplier.id}`}
                           className="block w-full"
                         >
@@ -261,7 +261,7 @@ export default async function PagamentiPage() {
                       </td>
 
                       <td className="py-4 pr-4 text-right font-bold text-red-600">
-                        <Link
+                        <Link prefetch={false}
                           href={`/pagamenti/${supplier.id}`}
                           className="block w-full"
                         >

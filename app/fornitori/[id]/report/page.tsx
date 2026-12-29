@@ -995,7 +995,7 @@ export default async function SupplierReportPage({
     <AppShell title="Report Fornitore" subtitle={supplier.name}>
       <div className="space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <Link
+          <Link prefetch={false}
             href="/fornitori"
             className="inline-flex items-center rounded-xl border border-zinc-300 bg-white px-4 py-2.5 text-sm font-medium text-zinc-700 hover:bg-zinc-100"
           >
@@ -1066,14 +1066,14 @@ export default async function SupplierReportPage({
               </div>
 
               <div className="flex items-center gap-2">
-                <Link
+                <Link prefetch={false}
                   href={`/fornitori/${supplierId}/report?${economicMonthQuery}${previousEconomicMonth}`}
                   className="rounded-lg border border-emerald-200 bg-white px-3 py-1.5 text-xs font-bold text-emerald-700 hover:bg-emerald-100"
                 >
                   ← Mese prima
                 </Link>
 
-                <Link
+                <Link prefetch={false}
                   href={`/fornitori/${supplierId}/report?${economicMonthQuery}${nextEconomicMonth}`}
                   className="rounded-lg border border-emerald-200 bg-white px-3 py-1.5 text-xs font-bold text-emerald-700 hover:bg-emerald-100"
                 >

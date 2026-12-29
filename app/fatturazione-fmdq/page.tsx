@@ -872,7 +872,7 @@ export default async function FatturazioneFmdqPage({
 
           <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
 
-            <Link
+            <Link prefetch={false}
               href={`/fatturazione-fmdq?month=${previousMonth}`}
               className="rounded-xl border border-zinc-300 bg-white px-4 py-2.5 text-center text-sm font-bold text-zinc-700 shadow-sm hover:bg-zinc-50"
             >
@@ -894,7 +894,7 @@ export default async function FatturazioneFmdqPage({
 
             </div>
 
-            <Link
+            <Link prefetch={false}
               href={`/fatturazione-fmdq?month=${nextMonth}`}
               className="rounded-xl border border-zinc-300 bg-white px-4 py-2.5 text-center text-sm font-bold text-zinc-700 shadow-sm hover:bg-zinc-50"
             >

@@ -14,7 +14,7 @@ export default async function FornitoriPage() {
     >
       <div className="space-y-6">
         <div className="flex justify-end">
-          <Link
+          <Link prefetch={false}
             href="/fornitori/nuovo"
             className="rounded-xl bg-zinc-900 px-4 py-3 text-sm font-medium text-white shadow-sm transition hover:bg-zinc-700"
           >
@@ -86,7 +86,7 @@ export default async function FornitoriPage() {
                       </div>
 
                       <div className="flex flex-wrap gap-2">
-                        <Link
+                        <Link prefetch={false}
                           href={`/fornitori/${supplier.id}/report`}
                           className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-medium text-blue-700 hover:bg-blue-100"
                         >
@@ -94,7 +94,7 @@ export default async function FornitoriPage() {
                         </Link>
 
                         {isFmdq && (
-                          <Link
+                          <Link prefetch={false}
                             href="/fatturazione-fmdq"
                             className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-700 hover:bg-emerald-100"
                           >
@@ -102,7 +102,7 @@ export default async function FornitoriPage() {
                           </Link>
                         )}
 
-                        <Link
+                        <Link prefetch={false}
                           href={`/fornitori/${supplier.id}/modifica`}
                           className="rounded-lg border border-zinc-300 px-3 py-2 text-xs font-medium text-zinc-700 hover:bg-zinc-100"
                         >

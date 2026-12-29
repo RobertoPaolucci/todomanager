@@ -59,7 +59,7 @@ export default async function CognanelloAvailabilityNotifications() {
         <h2 className="text-lg font-bold text-zinc-900">
           🐴 Comunicazioni Cognanello
         </h2>
-        <Link
+        <Link prefetch={false}
           href="/disponibilita-cavalli"
           className="shrink-0 text-xs font-bold text-zinc-600 hover:text-zinc-900"
         >
@@ -88,7 +88,7 @@ export default async function CognanelloAvailabilityNotifications() {
               >
                 <div className="flex items-start justify-between gap-3">
                   <div>
-                    <Link
+                    <Link prefetch={false}
                       href={`/disponibilita-cavalli?month=${month}`}
                       className="text-sm font-bold text-zinc-900 hover:underline"
                     >

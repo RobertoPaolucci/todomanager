@@ -121,7 +121,7 @@ export default function MobileBottomNav() {
 
           if (item.isPrimary) {
             return (
-              <Link
+              <Link prefetch={false}
                 key={item.href}
                 href={item.href}
                 className="relative flex flex-col items-center justify-end gap-1 text-zinc-900"
@@ -136,7 +136,7 @@ export default function MobileBottomNav() {
           }
 
           return (
-            <Link
+            <Link prefetch={false}
               key={item.href}
               href={item.href}
               className={`relative flex min-h-[60px] flex-col items-center justify-center gap-1 rounded-xl px-1 text-center transition ${

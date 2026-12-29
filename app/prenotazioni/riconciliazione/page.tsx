@@ -851,7 +851,7 @@ export default function ReconcilePage() {
                   </div>
 
                   {notFoundDates.length > 0 && (
-                    <Link
+                    <Link prefetch={false}
                       href={notFoundDatesHref}
                       className="inline-flex items-center justify-center rounded-xl bg-amber-600 px-4 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-amber-700"
                     >
@@ -897,7 +897,7 @@ export default function ReconcilePage() {
                 Carica altro file
               </button>
 
-              <Link
+              <Link prefetch={false}
                 href="/prenotazioni"
                 className="flex-1 rounded-xl bg-zinc-900 py-4 text-center font-bold text-white shadow-md hover:bg-zinc-700"
               >
